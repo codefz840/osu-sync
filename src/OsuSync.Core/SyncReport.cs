@@ -5,6 +5,9 @@ public class SyncReport
     public int SetsLinked, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
     public int SetsImported, SetsDeletedInLazer, ScoresImported;
     public bool CollectionsChanged;
+
+    /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
+    public int PendingForLazer;
     public long TotalSavedBytes;
     public readonly List<string> Log = new();
     public Linker Linker = new();

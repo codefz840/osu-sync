@@ -39,6 +39,17 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             }
         }
 
+        // Same map downloaded in both games while both ran: stable's own copy wins, ours (links only) goes.
+        foreach (var set in sets)
+        {
+            if (!st.LazerSetsInStable.TryGetValue(set.ID, out var synced) || set.Beatmaps.Count == 0 || !set.Beatmaps.All(b => md5s.Contains(b.MD5Hash))) continue;
+            trash.Move(Path.Combine(p.Songs, synced.Folder));
+            st.LazerSetsInStable.Remove(set.ID);
+            st.StaleOsuDbFolders.Add(synced.Folder);
+            st.KnownLazerSets.Add(set.ID);
+            rep.Add($"stable 自己也下載了這張圖，移除工具放的重複資料夾：{synced.Folder}");
+        }
+
         detectEditedOsuFiles(sets);
 
         string staging = Path.Combine(p.StableDir, "osu-sync-staging");
@@ -109,6 +120,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
     {
         if (!File.Exists(p.OsuDb)) return;
         var listed = stableMaps.Select(m => m.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var listedMd5 = stableMaps.Select(m => m.Md5).ToHashSet();
         // All of a trashed folder's entries go; if an updated set took over the folder name, it's re-added below.
         var stale = st.StaleOsuDbFolders.Where(listed.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -121,7 +133,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             foreach (var b in set.Beatmaps)
             {
                 var file = set.Files.FirstOrDefault(f => f.File.Hash == b.Hash);
-                if (file == null || b.Ruleset.OnlineID is < 0 or > 3) continue;
+                if (file == null || b.Ruleset.OnlineID is < 0 or > 3 || listedMd5.Contains(b.MD5Hash)) continue; // stable keeps one entry per md5
                 string path = Path.Combine(p.Songs, synced.Folder, file.Filename);
                 if (File.Exists(path)) add.Add(osuDbEntry(b, synced.Folder, file.Filename, path));
             }

@@ -20,6 +20,8 @@ public class SyncEngine(SyncPaths p)
             var (osuDbVersion, stableMaps) = File.Exists(p.OsuDb) ? OsuDb.Read(p.OsuDb) : (20150203, new List<StableBeatmap>());
             var l2s = new LazerToStable(p, st, lz, stableTrash, rep);
             l2s.Beatmaps(stableMaps);
+            if (stableRunning && rep.SetsLinked > 0)
+                rep.Add($"已把 {rep.SetsLinked} 個 lazer 新圖組放進 stable 的 Songs。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
 
             Dictionary<string, List<StableScore>>? stableScores = null;
             CollectionResult? collections = null;
@@ -39,12 +41,14 @@ public class SyncEngine(SyncPaths p)
                 }
             }
 
+            var s2l = new StableToLazer(p, st, rep);
+            var plan = s2l.Plan(lz, stableMaps, stableScores, collections);
             if (!lazerRunning)
             {
-                var s2l = new StableToLazer(p, st, rep);
-                var plan = s2l.Plan(lz, stableMaps, stableScores, collections);
                 if (plan.Any) s2l.Apply(plan, lazerTrash);
             }
+            else if (plan.ImportFolders.Count + plan.UpdateSets.Count > 0)
+                rep.PendingForLazer = plan.ImportFolders.Count + plan.UpdateSets.Count;
         }
 
         st.SavedBytes += rep.Linker.BytesByKind[LinkKind.Hardlink] + rep.Linker.BytesByKind[LinkKind.Reflink];
