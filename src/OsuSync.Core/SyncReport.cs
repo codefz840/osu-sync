@@ -3,7 +3,8 @@ namespace OsuSync.Core;
 public class SyncReport
 {
     public int SetsLinked, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
-    public int SetsImported, SetsDeletedInLazer, ScoresImported, CollectionsChanged;
+    public int SetsImported, SetsDeletedInLazer, ScoresImported;
+    public bool CollectionsChanged;
     public readonly List<string> Log = new();
     public Linker Linker = new();
 

@@ -24,7 +24,10 @@ public sealed class LazerSnapshot : IDisposable
 
     LazerSnapshot(string lazerDir, Realm realm) => (this.lazerDir, Realm) = (lazerDir, realm);
 
-    public string FilePath(string hash) => Path.Combine(lazerDir, "files", hash[..1], hash[..2], hash);
+    public string FilePath(string hash) => BlobPath(lazerDir, hash);
+
+    /// <summary>lazer stores every file once, named by its SHA256: files/a/ab/abcd…</summary>
+    public static string BlobPath(string lazerDir, string hash) => Path.Combine(lazerDir, "files", hash[..1], hash[..2], hash);
 
     public static LazerSnapshot Open(string lazerDir, string cacheDir)
     {

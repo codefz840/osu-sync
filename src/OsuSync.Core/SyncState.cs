@@ -11,8 +11,15 @@ public class SyncState
     /// <summary>lazer score ID → stable replay file name (Data/r) the tool wrote for it.</summary>
     public Dictionary<Guid, string> LazerScoresInStable { get; set; } = new();
 
-    /// <summary>stable Songs folder → lazer beatmap set ID the tool imported it as.</summary>
+    /// <summary>stable Songs folder → lazer beatmap set ID the tool imported it as (the tool owns that lazer set).</summary>
     public Dictionary<string, Guid> StableFoldersInLazer { get; set; } = new();
+
+    /// <summary>
+    /// Pairs seen on both sides. Never synced again, so deleting a map on one side doesn't make the tool bring it back from the other.
+    /// </summary>
+    public HashSet<Guid> KnownLazerSets { get; set; } = new();
+
+    public HashSet<string> KnownStableFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>stable replay file name → lazer score ID the tool imported it as.</summary>
     public Dictionary<string, Guid> StableScoresInLazer { get; set; } = new();

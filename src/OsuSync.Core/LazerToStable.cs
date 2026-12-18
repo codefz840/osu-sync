@@ -43,8 +43,12 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         string staging = Path.Combine(p.StableDir, "osu-sync-staging");
         foreach (var set in sets)
         {
-            if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID)) continue;
-            if (set.Beatmaps.Any(b => md5s.Contains(b.MD5Hash)) || (set.OnlineID > 0 && setIds.Contains(set.OnlineID))) continue;
+            if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID) || st.KnownLazerSets.Contains(set.ID)) continue;
+            if (set.Beatmaps.Any(b => md5s.Contains(b.MD5Hash)) || (set.OnlineID > 0 && setIds.Contains(set.OnlineID)))
+            {
+                st.KnownLazerSets.Add(set.ID);
+                continue;
+            }
 
             string folder = FolderName(set);
             string dir = Path.Combine(p.Songs, folder);

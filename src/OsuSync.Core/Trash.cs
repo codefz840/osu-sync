@@ -11,6 +11,8 @@ public class Trash(string root)
 
     readonly string batch = DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
+    public string BatchDir => Path.Combine(Dir, batch);
+
     /// <summary>Moves a file or folder (absolute path inside root) into this run's trash batch.</summary>
     public void Move(string path)
     {
@@ -20,12 +22,17 @@ public class Trash(string root)
         else if (File.Exists(path)) File.Move(path, dest);
     }
 
-    /// <summary>Keeps a copy of a file (e.g. a database about to be rewritten) in this run's batch.</summary>
+    public const int KeepBackups = 5;
+
+    /// <summary>Copies a database about to be rewritten to {Dir}/backup/{name}.{time}, keeping the newest <see cref="KeepBackups"/> per file.</summary>
     public void Backup(string path)
     {
-        string dest = Path.Combine(Dir, batch, "backup", Path.GetFileName(path));
-        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        File.Copy(path, dest, overwrite: true);
+        string dir = Path.Combine(Dir, "backup");
+        Directory.CreateDirectory(dir);
+        string name = Path.GetFileName(path);
+        File.Copy(path, Path.Combine(dir, $"{name}.{batch}"), overwrite: true);
+        foreach (var old in new DirectoryInfo(dir).GetFiles($"{name}.*").OrderByDescending(f => f.Name).Skip(KeepBackups))
+            old.Delete();
     }
 
     public void Purge()
