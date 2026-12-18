@@ -33,7 +33,7 @@ public class Linker
             reflinkFailed = true;
         }
 
-        if (allowHardlink && !hardlinkFailed)
+        if (allowHardlink && !hardlinkFailed && LinkCount(src) < MaxLinks)
         {
             if (tryHardlink(src, dst)) return LinkKind.Hardlink;
             // Only give up on hardlinks for filesystem-wide reasons; e.g. NTFS's 1024-links-per-file limit
@@ -60,22 +60,32 @@ public class Linker
         return ok;
     }
 
-    /// <summary>Whether two paths are the same file on disk (already hardlinked).</summary>
-    public static bool SameFile(string a, string b) => fileId(a) == fileId(b);
+    /// <summary>
+    /// Windows refuses to create more than 1024 hardlinks to one NTFS file (ntfs-3g allows ~8000, which Windows then sees).
+    /// Shared blobs like blank hitsounds reach that, so past this they get copied (they're tiny).
+    /// </summary>
+    public const int MaxLinks = 1000;
 
-    static (ulong, ulong) fileId(string path)
+    /// <summary>Whether two paths are the same file on disk (already hardlinked).</summary>
+    public static bool SameFile(string a, string b) => fileInfo(a).Id == fileInfo(b).Id;
+
+    public static long LinkCount(string path) => fileInfo(path).Links;
+
+    static ((ulong, ulong) Id, long Links) fileInfo(string path)
     {
         if (OperatingSystem.IsWindows())
         {
             using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var info = new byte[52]; // BY_HANDLE_FILE_INFORMATION
             if (!GetFileInformationByHandle(h, info)) throw new IOException($"cannot stat {path}");
-            return (BitConverter.ToUInt32(info, 28), (ulong)BitConverter.ToUInt32(info, 44) << 32 | BitConverter.ToUInt32(info, 48));
+            return ((BitConverter.ToUInt32(info, 28), (ulong)BitConverter.ToUInt32(info, 44) << 32 | BitConverter.ToUInt32(info, 48)),
+                BitConverter.ToUInt32(info, 40));
         }
 
-        var buf = new byte[256]; // struct stat: st_dev, st_ino lead on x86_64 and arm64
+        var buf = new byte[256]; // struct stat: st_dev, st_ino lead everywhere; st_nlink is 8 bytes at 16 on x86_64, 4 bytes at 20 on arm64
         if (stat(path, buf) != 0) throw new IOException($"cannot stat {path}");
-        return (BitConverter.ToUInt64(buf, 0), BitConverter.ToUInt64(buf, 8));
+        long links = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? BitConverter.ToUInt32(buf, 20) : (long)BitConverter.ToUInt64(buf, 16);
+        return ((BitConverter.ToUInt64(buf, 0), BitConverter.ToUInt64(buf, 8)), links);
     }
 
     [DllImport("libc", SetLastError = true)]

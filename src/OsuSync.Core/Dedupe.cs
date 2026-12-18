@@ -36,7 +36,7 @@ public static class Dedupe
             if (!lazerHashes.Contains(hash)) continue;
 
             string blob = LazerSnapshot.BlobPath(p.LazerDir, hash);
-            if (File.Exists(blob) && !Linker.SameFile(blob, files[i]))
+            if (File.Exists(blob) && !Linker.SameFile(blob, files[i]) && Linker.LinkCount(blob) < Linker.MaxLinks)
                 result.Add(new Candidate(files[i], blob, new FileInfo(files[i]).Length));
         }
         progress?.Report((files.Count, files.Count));

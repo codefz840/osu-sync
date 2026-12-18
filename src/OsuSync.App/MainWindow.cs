@@ -24,6 +24,7 @@ public class MainWindow : Window
         this.config = config;
         this.service = service;
         Title = "osu-sync";
+        FontFamily = new Avalonia.Media.FontFamily("Microsoft JhengHei UI, Noto Sans CJK TC, Noto Sans TC, PingFang TC, sans-serif"); // one CJK face, no per-glyph fallback mixing
         Width = 760;
         Height = 560;
 

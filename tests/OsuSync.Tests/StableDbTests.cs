@@ -108,5 +108,6 @@ public class LinkerTests
         File.Copy(src, Path.Combine(dir, "c.bin"));
         Assert.False(OsuSync.Core.Linker.SameFile(src, Path.Combine(dir, "c.bin")));
         Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(dir, "sub", "b.bin")));
+        if (kind == OsuSync.Core.LinkKind.Hardlink) Assert.Equal(2, OsuSync.Core.Linker.LinkCount(src));
     }
 }
