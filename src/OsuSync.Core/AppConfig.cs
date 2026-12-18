@@ -13,6 +13,9 @@ public class AppConfig
     /// <summary>Set when the user saves the paths. Nothing syncs on guessed paths: a wrong guess would sync the wrong folders.</summary>
     public bool Confirmed { get; set; }
 
+    /// <summary>The one-time offer to free space by linking stable's existing files to lazer's was taken or declined.</summary>
+    public bool SpaceScanDone { get; set; }
+
     /// <summary>OSU_SYNC_DATA overrides it (tests), so XDG_DATA_HOME stays the user's own for the games the tool launches.</summary>
     public static string DataDir => Environment.GetEnvironmentVariable("OSU_SYNC_DATA") is { Length: > 0 } d ? d
         : OperatingSystem.IsWindows()

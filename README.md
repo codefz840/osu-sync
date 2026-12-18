@@ -20,7 +20,7 @@
 ## 空間
 reflink（btrfs/xfs）＞硬連結（同一分割區）＞複製，自動選擇。NTFS 上每個檔案最多建 1000 個連結（Windows 上限 1024），超過的小檔改用複製。
 stable 的 `.osu` 也用硬連結；若 stable 編輯器原地改寫了工具連結過去的 `.osu`，下次同步會斷開連結並提示 lazer 那張圖需重新下載。
-「去重」分頁可把 stable 原有、內容與 lazer 相同的檔案換成連結（不處理 `.osu`）。
+第一次同步完成後，「狀態」頁會詢問要不要掃描 stable 原有的圖譜：內容和 lazer 相同的檔案（不含 `.osu`）可換成連結以釋放空間，確認後才執行；之後可在「設定」重新掃描。
 
 ## 版本相容
 內建的 lazer 程式庫（`ppy.osu.Game`）必須和你的 lazer 使用相同的資料庫結構版本，否則工具只讀不寫並在 GUI 提示。lazer 更新到新的結構版本後，需要把 `src/OsuSync.Core/OsuSync.Core.csproj` 的 `OsuVersion` 換成對應版本再重新建置。

@@ -18,6 +18,7 @@ public class MainWindow : Window
     readonly TextBlock summary = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     readonly ObservableCollection<string> log = new();
     readonly ObservableCollection<TrashItem> trash = new();
+    TabControl tabs = null!;
 
     public MainWindow(AppConfig config, SyncService service)
     {
@@ -28,14 +29,13 @@ public class MainWindow : Window
         Width = 760;
         Height = 560;
 
-        Content = new TabControl
+        Content = tabs = new TabControl
         {
             Margin = new Thickness(8),
             ItemsSource = new[]
             {
                 new TabItem { Header = "狀態", Content = statusTab() },
                 new TabItem { Header = "設定", Content = settingsTab() },
-                new TabItem { Header = "去重", Content = dedupeTab() },
                 new TabItem { Header = "回收區", Content = trashTab() },
             }
         };
@@ -67,6 +67,7 @@ public class MainWindow : Window
                        $"連結省下的空間：{gb(r.TotalSavedBytes)}";
         string now = DateTime.Now.ToString("MM/dd HH:mm");
         foreach (string e in r.Events) log.Insert(0, $"{now}　{e}");
+        if (!config.SpaceScanDone && !scanning) spacePanel.IsVisible = true; // offered once the first sync is through
         while (log.Count > 300) log.RemoveAt(log.Count - 1);
     });
 
@@ -77,7 +78,7 @@ public class MainWindow : Window
         return dock(new StackPanel
         {
             Spacing = 8,
-            Children = { status, games, summary, syncNow, new TextBlock { Text = $"同步紀錄（保留 {ActivityLog.KeepDays} 天）", FontWeight = Avalonia.Media.FontWeight.Bold } }
+            Children = { status, games, summary, syncNow, spaceOffer(), new TextBlock { Text = $"同步紀錄（保留 {ActivityLog.KeepDays} 天）", FontWeight = Avalonia.Media.FontWeight.Bold } }
         }, new ListBox
         {
             ItemsSource = log,
@@ -108,6 +109,14 @@ public class MainWindow : Window
             catch (Exception e) { msg.Text = $"無法變更自動啟動：{e.Message}"; }
         };
 
+        var rescan = new Button { Content = "重新掃描可釋放的空間" };
+        rescan.Click += (_, _) =>
+        {
+            if (!scanning) offerScan();
+            spacePanel.IsVisible = true;
+            tabs.SelectedIndex = 0;
+        };
+
         return new StackPanel
         {
             Spacing = 8,
@@ -115,7 +124,7 @@ public class MainWindow : Window
             {
                 new TextBlock { Text = "lazer 資料夾（含 client.realm）" }, pathRow(lazer),
                 new TextBlock { Text = "stable 資料夾（含 osu!.db）" }, pathRow(stable),
-                save, msg, autostart,
+                save, msg, autostart, rescan,
                 new TextBlock { Text = $"資料與紀錄：{AppConfig.DataDir}", Opacity = 0.6 },
             }
         };
@@ -136,41 +145,82 @@ public class MainWindow : Window
         return row;
     }
 
-    Control dedupeTab()
+    readonly TextBlock spaceText = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    readonly StackPanel spaceButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    Border spacePanel = null!;
+    bool scanning;
+
+    /// <summary>
+    /// One-time offer on the status page: stable's maps from before the tool may share files with lazer. Scan, show what it would
+    /// free, and only link after the user confirms. New maps never need it (they're linked or deduplicated automatically).
+    /// </summary>
+    Control spaceOffer()
     {
-        var info = new TextBlock
+        spacePanel = new Border
         {
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            Text = "掃描 stable 自己的圖譜，把內容和 lazer 完全相同的檔案換成連結（.osu 不處理）。檔案內容不變，只是不再重複佔用空間。"
+            IsVisible = false,
+            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(4),
+            Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(0x30, 0x40, 0x90, 0xff)),
+            Child = new StackPanel { Spacing = 8, Children = { spaceText, spaceButtons } },
         };
-        var result = new TextBlock();
-        var scan = new Button { Content = "掃描" };
-        var apply = new Button { Content = "確認去重", IsEnabled = false };
-        List<Dedupe.Candidate> found = new();
+        offerScan();
+        return spacePanel;
+    }
 
-        scan.Click += async (_, _) =>
+    void spaceStep(string text, params (string Label, Action Click)[] buttons)
+    {
+        spaceText.Text = text;
+        spaceButtons.Children.Clear();
+        foreach (var (label, click) in buttons)
         {
-            scan.IsEnabled = apply.IsEnabled = false;
-            var progress = new Progress<(int Done, int Total)>(x => result.Text = $"計算雜湊中… {x.Done}/{x.Total}");
-            try
-            {
-                found = await Task.Run(() => Dedupe.Scan(config.Paths, progress));
-                result.Text = $"預計可省 {gb(found.Sum(c => c.Size))}（{found.Count} 個檔案）";
-                apply.IsEnabled = found.Count > 0;
-            }
-            catch (Exception e) { result.Text = $"掃描失敗：{e.Message}"; }
-            scan.IsEnabled = true;
-        };
-        apply.Click += async (_, _) =>
-        {
-            apply.IsEnabled = false;
-            long saved = 0;
-            bool ran = await Task.Run(() => service.TryRunExclusive(() => saved = Dedupe.Apply(config.Paths, found)));
-            result.Text = ran ? $"已省下 {gb(saved)}" : "同步進行中，請稍後再按一次";
-            apply.IsEnabled = !ran;
-        };
+            var b = new Button { Content = label };
+            b.Click += (_, _) => click();
+            spaceButtons.Children.Add(b);
+        }
+    }
 
-        return new StackPanel { Spacing = 8, Children = { info, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { scan, apply } }, result } };
+    void offerScan() => spaceStep("stable 原有的圖譜裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）",
+        ("掃描", () => _ = scan()), ("不用了", closeOffer));
+
+    void closeOffer()
+    {
+        config.SpaceScanDone = true;
+        config.Save();
+        spacePanel.IsVisible = false;
+    }
+
+    async Task scan()
+    {
+        scanning = true;
+        spaceStep("掃描中…");
+        var progress = new Progress<(int Done, int Total)>(x => spaceText.Text = $"掃描中… {x.Done} / {x.Total} 個檔案");
+        try
+        {
+            var found = await Task.Run(() => Dedupe.Scan(config.Paths, progress));
+            if (found.Count == 0)
+                spaceStep("沒有找到可以釋放的空間：stable 的檔案都沒有和 lazer 重複。", ("關閉", closeOffer));
+            else
+                spaceStep($"可以釋放 {gb(found.Sum(c => c.Size))}（{found.Count} 個檔案和 lazer 完全相同）。釋放後檔案內容不變，只是兩邊共用同一份。",
+                    ("釋放空間", () => _ = free(found)), ("不用了", closeOffer));
+        }
+        catch (Exception e) { spaceStep($"掃描失敗：{e.Message}", ("再試一次", () => _ = scan()), ("不用了", closeOffer)); }
+        scanning = false;
+    }
+
+    async Task free(List<Dedupe.Candidate> found)
+    {
+        spaceStep("釋放中…");
+        long saved = 0;
+        bool ran = await Task.Run(() => service.TryRunExclusive(() => saved = Dedupe.Apply(config.Paths, found)));
+        if (!ran)
+            spaceStep("正在同步，請稍後再按一次。", ("釋放空間", () => _ = free(found)), ("不用了", closeOffer));
+        else
+        {
+            config.SpaceScanDone = true;
+            config.Save();
+            spaceStep($"已釋放 {gb(saved)}。", ("關閉", () => spacePanel.IsVisible = false));
+        }
     }
 
     Control trashTab()
