@@ -106,7 +106,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         var gone = st.StableFoldersInLazer.Where(kv => !Directory.Exists(Path.Combine(p.Songs, kv.Key)) && liveIds.Contains(kv.Value)).ToList();
         if (gone.Count > 20 && gone.Count > st.StableFoldersInLazer.Count * max_delete_share)
-            rep.Add($"⚠ stable 少了 {gone.Count} 個已匯入 lazer 的資料夾，數量異常，本次不刪除 lazer 的對應圖組");
+            rep.Add($"⚠ stable 少了 {gone.Count} 個已匯入 lazer 的資料夾，數量異常，本次不刪除 lazer 的對應圖譜");
         else
             plan.DeleteSets.AddRange(gone.Select(kv => (kv.Key, kv.Value)));
 
@@ -175,7 +175,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             });
             st.StableFoldersInLazer.Remove(folder);
             rep.SetsDeletedInLazer++;
-            rep.Add($"stable 已刪除 {folder}，lazer 對應圖組移到回收區");
+            rep.Add($"stable 已刪除 {folder}，lazer 對應圖譜移到回收區");
         }
 
         var importer = new BeatmapImporter(storage, realm);

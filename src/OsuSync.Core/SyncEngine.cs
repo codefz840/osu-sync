@@ -50,7 +50,7 @@ public class SyncEngine(SyncPaths p)
             {
                 rep.PendingForLazer = s2l.FeedLazer(plan, GameFeeder.ForLazer(p.StableDir));
                 if (rep.PendingForLazer > 0)
-                    rep.Notice($"stable 有 {rep.PendingForLazer} 個新圖組要等 lazer 關閉才匯入，之後重開 lazer 就會出現");
+                    rep.Notice($"stable 有 {rep.PendingForLazer} 個新圖譜要等 lazer 關閉才匯入，之後重開 lazer 就會出現");
             }
 
             if (!stableRunning) l2s.DedupeFed();

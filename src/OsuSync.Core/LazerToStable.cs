@@ -31,7 +31,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         // Deletions first, so an updated map (new set ID, same folder name) can take the old folder's place.
         var gone = st.LazerSetsInStable.Where(kv => !live.Contains(kv.Key)).ToList();
         if (gone.Count > 20 && gone.Count > st.LazerSetsInStable.Count * max_delete_share)
-            rep.Add($"⚠ lazer 少了 {gone.Count} 個已同步的圖組，數量異常，本次不刪除 stable 的對應資料夾");
+            rep.Add($"⚠ lazer 少了 {gone.Count} 個已同步的圖譜，數量異常，本次不刪除 stable 的對應資料夾");
         else
         {
             foreach (var (id, (folder, _)) in gone)
@@ -102,7 +102,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
         if (linkedWhileRunning > 0)
-            rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖組放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
+            rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
     }
 
     string feedDir => Path.Combine(p.DataDir, "feed");
