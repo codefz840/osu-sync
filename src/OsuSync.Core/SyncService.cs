@@ -92,6 +92,12 @@ public sealed class SyncService : IDisposable
             StatusChanged?.Invoke($"同步失敗：{e.Message}");
             File.AppendAllText(Path.Combine(p.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
         }
+        finally
+        {
+            // A pass loads a lot (realm, beatmaps); give it back while idling in the tray.
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+        }
     }
 
     static string status((bool Lazer, bool Stable) g) =>

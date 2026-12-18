@@ -1,0 +1,31 @@
+# osu-sync
+
+自動同步 osu!lazer 與 osu!stable 的圖譜、重播、分數、收藏夾。單一執行檔，免安裝。
+
+## 使用
+- Linux：`osu-sync`；Windows：`osu-sync.exe`。第一次開啟會自動找 lazer / stable 資料夾，可在「設定」修改。
+- 關閉視窗會縮到系統匣繼續在背景同步；從系統匣選「結束」才會退出。
+- 預設登入時自動啟動（`--tray` 直接縮到系統匣），可在設定關閉。
+
+## 同步規則
+- **lazer → stable**：圖譜以連結放進 `Songs`；stable 能表示的分數（mod 都是 stable 有的、無自訂參數）寫入 `scores.db`，重播改寫為 stable 格式放進 `Data/r`。
+- **stable → lazer**（lazer 關閉時）：用 lazer 本身的匯入程式寫入 `client.realm`。同線上 ID 的不同版本不互相覆蓋。
+- **收藏夾**：同名合併；移除只會移除工具加進去的項目。需兩個遊戲都關閉。
+- **刪除**：只刪工具自己同步過去的東西，先放回收區（遊戲資料夾內的 `osu-sync-trash`）保留 7 天，可在 GUI 還原。
+- 寫入任一遊戲的資料庫前都會先備份（`osu-sync-trash/backup`，每個檔案保留最近 5 份）；該遊戲執行中時寫入會排隊等它關閉。
+
+## 空間
+reflink（btrfs/xfs）＞硬連結（同一分割區）＞複製，自動選擇。NTFS 上每個檔案最多建 1000 個連結（Windows 上限 1024），超過的小檔改用複製。
+stable 的 `.osu` 也用硬連結；若 stable 編輯器原地改寫了工具連結過去的 `.osu`，下次同步會斷開連結並提示 lazer 那張圖需重新下載。
+「去重」分頁可把 stable 原有、內容與 lazer 相同的檔案換成連結（不處理 `.osu`）。
+
+## 版本相容
+內建的 lazer 程式庫（`ppy.osu.Game`）必須和你的 lazer 使用相同的資料庫結構版本，否則工具只讀不寫並在 GUI 提示。lazer 更新到新的結構版本後，需要把 `src/OsuSync.Core/OsuSync.Core.csproj` 的 `OsuVersion` 換成對應版本再重新建置。
+
+## 建置
+需要 .NET 10 SDK。
+```
+dotnet test osu-sync.slnx
+dotnet publish src/OsuSync.App -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/linux-x64
+```
+`-r win-x64` 可在 Linux 上直接建置 Windows 版。`spike/` 是命令列同步測試工具：`dotnet run --project spike -- <lazer> <stable> <資料夾> [lazer執行中] [stable執行中]`。

@@ -4,8 +4,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UnusedGamePayload>^(osu\.Game\.Resources\.dll|(lib)?(avcodec|avformat|avutil|swscale|swresample|bass|bass_fx|bassmix|SDL2|SDL3|veldrid-spirv|stbi|e_sqlite3)(-\d+)?\.(so|dll|dylib)(\.\d+)*|.*\.(pdb|lib))$</UnusedGamePayload>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/OsuSync.Core/OsuSync.Core.csproj" />
   </ItemGroup>
+  <Target Name="DropUnusedGamePayload" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)%(Extension)', '$(UnusedGamePayload)'))" />
+    </ItemGroup>
+  </Target>
 </Project>
