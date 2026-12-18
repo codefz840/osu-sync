@@ -4,25 +4,47 @@ namespace OsuSync.Core.Stable;
 
 // Formats: https://github.com/ppy/osu/wiki/Legacy-database-file-structure
 
-/// <summary>The few osu!.db fields sync needs. osu!.db is only read: stable adds new Songs folders by itself.</summary>
+/// <summary>The few osu!.db fields sync needs.</summary>
 public record StableBeatmap(string Md5, string Artist, string Title, string Creator, string Difficulty,
     string OsuFile, string Folder, int BeatmapId, int SetId, byte Mode);
 
+/// <summary>Everything an osu!.db entry holds that stable can't fill in itself, for maps the tool adds while stable is closed.</summary>
+public record NewOsuDbEntry(string Artist, string ArtistUnicode, string Title, string TitleUnicode, string Creator, string Difficulty,
+    string AudioFile, string Md5, string OsuFile, byte RankedStatus, short Circles, short Sliders, short Spinners, long ModifiedTicks,
+    float AR, float CS, float HP, float OD, double SliderVelocity, float StarRating, int DrainSeconds, int TotalMs, int PreviewMs,
+    IReadOnlyList<(double BeatLength, double Offset, bool Uninherited)> TimingPoints, int BeatmapId, int SetId, float StackLeniency,
+    byte Mode, string Source, string Tags, string Folder);
+
 public static class OsuDb
 {
+    /// <summary>Oldest format <see cref="Patch"/> writes: no per-entry size, float star ratings.</summary>
+    public const int MinPatchVersion = 20250107;
+
     public static (int Version, List<StableBeatmap> Beatmaps) Read(string path)
     {
-        using var r = new SerializationReader(File.OpenRead(path));
+        using var fs = File.OpenRead(path);
+        var maps = new List<StableBeatmap>();
+        int version = walk(fs, (m, _, _) => maps.Add(m)).Version;
+        return (version, maps);
+    }
+
+    record Layout(int Version, long CountPos, long EntriesEnd);
+
+    /// <summary>Parses the whole file, reporting each entry with its byte range. Throws unless it ends exactly at EOF.</summary>
+    static Layout walk(Stream s, Action<StableBeatmap, long, long> entry)
+    {
+        var r = new SerializationReader(s);
         int version = r.ReadInt32();
         r.ReadInt32(); // folder count
         r.ReadBoolean(); // account unlocked
         r.ReadInt64(); // unlock date
         r.ReadString(); // player name
+        long countPos = s.Position;
         int count = r.ReadInt32();
-        var maps = new List<StableBeatmap>(count);
 
         for (int i = 0; i < count; i++)
         {
+            long start = s.Position;
             if (version < 20191106) r.ReadInt32(); // entry size
             string artist = r.ReadString(); r.ReadString();
             string title = r.ReadString(); r.ReadString();
@@ -58,12 +80,90 @@ public static class OsuDb
             if (version < 20140609) r.ReadInt16();
             r.ReadBytes(4 + 1); // last modification, mania scroll speed
 
-            maps.Add(new StableBeatmap(md5, artist, title, creator, diff, osuFile, folder, beatmapId, setId, mode0));
+            entry(new StableBeatmap(md5, artist, title, creator, diff, osuFile, folder, beatmapId, setId, mode0), start, s.Position);
         }
 
+        long entriesEnd = s.Position;
         r.ReadInt32(); // user permissions
-        if (r.RemainingBytes != 0) throw new InvalidDataException($"osu!.db v{version}: {r.RemainingBytes} unparsed bytes, format changed?");
-        return (version, maps);
+        if (s.Position != s.Length) throw new InvalidDataException($"osu!.db v{version}: {s.Length - s.Position} unparsed bytes, format changed?");
+        return new Layout(version, countPos, entriesEnd);
+    }
+
+    /// <summary>
+    /// Drops entries matching <paramref name="remove"/> and appends <paramref name="add"/>, keeping every other byte as is.
+    /// The result is parsed back in full before it replaces the original.
+    /// </summary>
+    public static void Patch(string path, Func<StableBeatmap, bool> remove, IReadOnlyList<NewOsuDbEntry> add, int folderCount)
+    {
+        byte[] old = File.ReadAllBytes(path);
+        var keep = new List<(long Start, long End)>();
+        var layout = walk(new MemoryStream(old), (m, a, b) => { if (!remove(m)) keep.Add((a, b)); });
+        if (layout.Version < MinPatchVersion) throw new InvalidDataException($"osu!.db v{layout.Version} 太舊，不寫入");
+
+        string tmp = path + ".osusync-tmp";
+        using (var fs = File.Create(tmp))
+        {
+            var w = new SerializationWriter(fs);
+            w.Write(layout.Version);
+            w.Write(folderCount);
+            w.Flush();
+            fs.Write(old, 8, (int)layout.CountPos - 8); // account flag, unlock date, player name
+            w.Write(keep.Count + add.Count);
+            w.Flush();
+            foreach (var (a, b) in keep) fs.Write(old, (int)a, (int)(b - a));
+            foreach (var e in add) writeEntry(w, e);
+            w.Flush();
+            fs.Write(old, (int)layout.EntriesEnd, old.Length - (int)layout.EntriesEnd); // user permissions
+        }
+
+        int n = 0;
+        using (var check = File.OpenRead(tmp)) walk(check, (_, _, _) => n++);
+        if (n != keep.Count + add.Count) throw new InvalidDataException("osu!.db 寫入後驗證失敗");
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    static void writeEntry(SerializationWriter w, NewOsuDbEntry e)
+    {
+        w.Write(e.Artist); w.Write(e.ArtistUnicode);
+        w.Write(e.Title); w.Write(e.TitleUnicode);
+        w.Write(e.Creator); w.Write(e.Difficulty);
+        w.Write(e.AudioFile); w.Write(e.Md5); w.Write(e.OsuFile);
+        w.Write(e.RankedStatus);
+        w.Write(e.Circles); w.Write(e.Sliders); w.Write(e.Spinners);
+        w.Write(e.ModifiedTicks);
+        w.Write(e.AR); w.Write(e.CS); w.Write(e.HP); w.Write(e.OD);
+        w.Write(e.SliderVelocity);
+        for (int mode = 0; mode < 4; mode++)
+        {
+            // Only the nomod rating of the map's own mode; stable computes the rest when it needs them.
+            if (mode != e.Mode) { w.Write(0); continue; }
+            w.Write(1);
+            w.Write((byte)0x08); w.Write(0);
+            w.Write((byte)0x0c); w.Write(e.StarRating);
+        }
+        w.Write(e.DrainSeconds); w.Write(e.TotalMs); w.Write(e.PreviewMs);
+        w.Write(e.TimingPoints.Count);
+        foreach (var (beatLength, offset, uninherited) in e.TimingPoints)
+        {
+            w.Write(beatLength); w.Write(offset); w.Write(uninherited);
+        }
+        w.Write(e.BeatmapId); w.Write(e.SetId);
+        w.Write(0); // thread id
+        for (int i = 0; i < 4; i++) w.Write((byte)9); // grades: none
+        w.Write((short)0); // local offset
+        w.Write(e.StackLeniency);
+        w.Write(e.Mode);
+        w.Write(e.Source); w.Write(e.Tags);
+        w.Write((short)0); // online offset
+        w.Write(""); // title font
+        w.Write(true); // unplayed
+        w.Write(0L); // last played
+        w.Write(false); // osz2
+        w.Write(e.Folder);
+        w.Write(0L); // last repo check
+        for (int i = 0; i < 5; i++) w.Write(false); // ignore sound/skin, disable storyboard/video, visual override
+        w.Write(0); // last modification
+        w.Write((byte)0); // mania scroll speed
     }
 }
 

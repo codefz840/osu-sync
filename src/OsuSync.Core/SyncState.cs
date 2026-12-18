@@ -24,6 +24,9 @@ public class SyncState
     /// <summary>stable replay file name → lazer score ID the tool imported it as.</summary>
     public Dictionary<string, Guid> StableScoresInLazer { get; set; } = new();
 
+    /// <summary>Folders the tool trashed from Songs whose osu!.db entries are dropped the next time stable is closed.</summary>
+    public HashSet<string> StaleOsuDbFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Dictionary<string, CollectionState> Collections { get; set; } = new();
 
     /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>

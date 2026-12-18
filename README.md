@@ -9,6 +9,7 @@
 
 ## 同步規則
 - **lazer → stable**：圖譜以連結放進 `Songs`；stable 能表示的分數（mod 都是 stable 有的、無自訂參數）寫入 `scores.db`，重播改寫為 stable 格式放進 `Data/r`。
+  stable 關閉時同步的圖會直接登記進 `osu!.db`（只新增工具的資料夾、移除工具刪掉的資料夾，其他項目原樣保留），stable 開啟就看得到，不用按 F5；stable 執行中同步的圖，會在它關閉後補登記。
 - **stable → lazer**（lazer 關閉時）：用 lazer 本身的匯入程式寫入 `client.realm`。同線上 ID 的不同版本不互相覆蓋。
 - **收藏夾**：同名合併；移除只會移除工具加進去的項目。需兩個遊戲都關閉。
 - **刪除**：只刪工具自己同步過去的東西，先放回收區（遊戲資料夾內的 `osu-sync-trash`）保留 7 天，可在 GUI 還原。

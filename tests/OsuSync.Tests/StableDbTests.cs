@@ -31,6 +31,32 @@ public class StableDbTests
         Assert.Equal(File.ReadAllBytes(a), File.ReadAllBytes(b));
     }
 
+    [Fact]
+    public void OsuDbPatchAddsAndRemovesEntriesKeepingTheRest()
+    {
+        string path = Tmp("osu!.db");
+        using (var w = new osu.Game.IO.Legacy.SerializationWriter(File.Create(path)))
+        {
+            w.Write(20261118); w.Write(3); w.Write(true); w.Write(0L); w.Write("玩家");
+            w.Write(0); // no entries
+            w.Write(7); // user permissions
+        }
+
+        NewOsuDbEntry entry(string folder, string md5, byte mode) => new("A", "A", "T", "標題", "C", "Hard", "audio.mp3", md5, "x.osu", 4, 10, 5, 1, 1,
+            9, 4, 5, 8, 1.4, 5.5f, 60, 61000, 1000, [(500, 0, true)], 123, 45, 0.7f, mode, "src", "tags", folder);
+
+        OsuDb.Patch(path, _ => false, [entry("f1", "m1", 0), entry("f2", "m2", 3)], 5);
+        var (v, maps) = OsuDb.Read(path);
+        Assert.Equal(20261118, v);
+        Assert.Equal(["m1", "m2"], maps.Select(m => m.Md5));
+        Assert.Equal(new StableBeatmap("m2", "A", "T", "C", "Hard", "x.osu", "f2", 123, 45, 3), maps[1]);
+
+        OsuDb.Patch(path, m => m.Folder == "f1", [], 4);
+        Assert.Equal(["m2"], OsuDb.Read(path).Beatmaps.Select(m => m.Md5));
+        using var r = new osu.Game.IO.Legacy.SerializationReader(File.OpenRead(path));
+        Assert.Equal((20261118, 4, true, 0L, "玩家"), (r.ReadInt32(), r.ReadInt32(), r.ReadBoolean(), r.ReadInt64(), r.ReadString()));
+    }
+
     /// <summary>Real-file check, only when OSU_STABLE_DIR is set. Reads the user's files, writes copies to temp.</summary>
     [Fact]
     public void RealStableFilesRoundTrip()

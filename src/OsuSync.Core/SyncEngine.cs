@@ -25,6 +25,7 @@ public class SyncEngine(SyncPaths p)
             CollectionResult? collections = null;
             if (!stableRunning)
             {
+                l2s.RegisterInOsuDb(stableMaps);
                 l2s.Scores();
                 if (File.Exists(p.ScoresDb)) stableScores = ScoresDb.Read(p.ScoresDb).ByBeatmap;
 

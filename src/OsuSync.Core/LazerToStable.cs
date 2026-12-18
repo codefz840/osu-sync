@@ -33,6 +33,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             {
                 trash.Move(Path.Combine(p.Songs, folder));
                 st.LazerSetsInStable.Remove(id);
+                st.StaleOsuDbFolders.Add(folder);
                 rep.SetsRemoved++;
                 rep.Add($"移到回收區：{folder}");
             }
@@ -98,6 +99,106 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 rep.Add($"⚠ stable 編輯器改過 {synced.Folder}/{f.Filename}，已斷開連結；lazer 裡這張圖的檔案也被改到，請在 lazer 重新下載此圖");
             }
         }
+    }
+
+    /// <summary>
+    /// Registers tool-made folders stable hasn't scanned yet straight in osu!.db, so they show up without F5, and drops entries of
+    /// folders the tool trashed. Stable must be closed: it rewrites osu!.db from memory when it exits.
+    /// </summary>
+    public void RegisterInOsuDb(IReadOnlyList<StableBeatmap> stableMaps)
+    {
+        if (!File.Exists(p.OsuDb)) return;
+        var listed = stableMaps.Select(m => m.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // All of a trashed folder's entries go; if an updated set took over the folder name, it's re-added below.
+        var stale = st.StaleOsuDbFolders.Where(listed.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var add = new List<NewOsuDbEntry>();
+        foreach (var (id, synced) in st.LazerSetsInStable)
+        {
+            if (listed.Contains(synced.Folder) && !stale.Contains(synced.Folder)) continue;
+            var set = lz.Realm.Find<BeatmapSetInfo>(id);
+            if (set == null) continue;
+            foreach (var b in set.Beatmaps)
+            {
+                var file = set.Files.FirstOrDefault(f => f.File.Hash == b.Hash);
+                if (file == null || b.Ruleset.OnlineID is < 0 or > 3) continue;
+                string path = Path.Combine(p.Songs, synced.Folder, file.Filename);
+                if (File.Exists(path)) add.Add(osuDbEntry(b, synced.Folder, file.Filename, path));
+            }
+        }
+
+        if (add.Count > 0 || stale.Count > 0)
+        {
+            trash.Backup(p.OsuDb);
+            OsuDb.Patch(p.OsuDb, m => stale.Contains(m.Folder), add, Directory.GetDirectories(p.Songs).Length);
+            rep.Add($"已寫入 osu!.db：新增 {add.Count} 個難度{(stale.Count > 0 ? $"，移除 {stale.Count} 個資料夾" : "")}，stable 開啟後不用按 F5");
+        }
+        st.StaleOsuDbFolders.Clear();
+    }
+
+    static NewOsuDbEntry osuDbEntry(BeatmapInfo b, string folder, string osuFile, string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
+        short circles = 0, sliders = 0, spinners = 0;
+        float stackLeniency = 0.7f;
+        var timing = new List<(double, double, bool)>();
+        double first = double.NaN, last = 0, breaks = 0;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        string section = "";
+        using (var reader = new StringReader(System.Text.Encoding.UTF8.GetString(bytes)))
+        {
+            for (string? line; (line = reader.ReadLine()) != null;)
+            {
+                line = line.Trim();
+                if (line.Length == 0 || line.StartsWith("//")) continue;
+                if (line.StartsWith('[')) { section = line; continue; }
+                var f = line.Split(',');
+                switch (section)
+                {
+                    case "[General]" when line.StartsWith("StackLeniency:"):
+                        float.TryParse(line["StackLeniency:".Length..], inv, out stackLeniency);
+                        break;
+                    // stable only keeps uninherited (red) lines
+                    case "[TimingPoints]" when f.Length >= 2 && (f.Length < 7 || f[6].Trim() != "0")
+                                               && double.TryParse(f[0], inv, out double time) && double.TryParse(f[1], inv, out double beatLength):
+                        timing.Add((beatLength, time, true));
+                        break;
+                    case "[Events]" when f.Length >= 3 && f[0] is "2" or "Break" && double.TryParse(f[1], inv, out double bs) && double.TryParse(f[2], inv, out double be):
+                        breaks += be - bs;
+                        break;
+                    case "[HitObjects]" when f.Length >= 4 && int.TryParse(f[3], out int type) && double.TryParse(f[2], inv, out double t):
+                        if (double.IsNaN(first)) first = t;
+                        last = t;
+                        if ((type & 1) != 0) circles++;
+                        else if ((type & (2 | 128)) != 0) sliders++; // mania hold notes count as sliders in stable
+                        else if ((type & 8) != 0) spinners++;
+                        break;
+                }
+            }
+        }
+
+        var m = b.Metadata;
+        var d = b.Difficulty;
+        byte status = (int)b.Status switch
+        {
+            1 => 4, // ranked
+            2 => 5, // approved
+            3 => 6, // qualified
+            4 => 7, // loved
+            -2 or -1 or 0 => 2, // graveyard, WIP, pending
+            -4 => 1, // locally modified: unsubmitted
+            _ => 0, // unknown: stable asks the server
+        };
+        int length = (int)b.Length;
+        int drain = double.IsNaN(first) ? 0 : (int)Math.Max(0, (last - first - breaks) / 1000);
+
+        return new NewOsuDbEntry(m.Artist, m.ArtistUnicode, m.Title, m.TitleUnicode, m.Author.Username, b.DifficultyName,
+            m.AudioFile, md5, osuFile, status, circles, sliders, spinners, File.GetLastWriteTimeUtc(path).Ticks,
+            d.ApproachRate, d.CircleSize, d.DrainRate, d.OverallDifficulty, d.SliderMultiplier, (float)b.StarRating,
+            drain, length, m.PreviewTime, timing, b.OnlineID, b.BeatmapSet!.OnlineID, stackLeniency,
+            (byte)b.Ruleset.OnlineID, m.Source, m.Tags, folder);
     }
 
     /// <summary>Adds stable-representable lazer scores to scores.db + Data/r; removes tool-added ones lazer deleted. Stable must be closed.</summary>
