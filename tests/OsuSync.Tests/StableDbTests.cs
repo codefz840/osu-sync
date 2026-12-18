@@ -181,3 +181,28 @@ public class StatePathTests
         Assert.False(File.Exists(b.StatePath));
     }
 }
+
+public class FirstSyncPreviewTests
+{
+    const long GB = 1L << 30;
+
+    [Fact]
+    public void CopiesMustFitEachDriveWithRoomToSpareWhileLinksAlwaysFit()
+    {
+        var p = new OsuSync.Core.FirstSyncPreview("x", 10, 1, false, 40 * GB, 1 * GB, 50 * GB, 3 * GB);
+        Assert.True(p.Fits);
+        Assert.False((p with { FreeStable = 40 * GB }).Fits); // no headroom left
+        Assert.False((p with { FreeLazer = GB }).Fits);
+        Assert.True((p with { CanLink = true, FreeStable = 0 }).Fits);
+    }
+
+    [Fact]
+    public void CanLinkWithinOneFolderTreeAndLeavesNoProbeBehind()
+    {
+        string root = Directory.CreateTempSubdirectory("osusync-test").FullName;
+        Directory.CreateDirectory(Path.Combine(root, "a"));
+        Directory.CreateDirectory(Path.Combine(root, "b"));
+        Assert.True(OsuSync.Core.SyncEngine.CanLink(Path.Combine(root, "a"), Path.Combine(root, "b")));
+        Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
+    }
+}

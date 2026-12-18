@@ -89,10 +89,16 @@ public class MainWindow : Window
                          $"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n" +
                          $"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n" +
                          "・分數和收藏夾兩邊合併\n" +
-                         (c.ToStable + c.ToLazer >= SyncService.LargeSync ? "數量較多，可能需要一段時間。" : "") +
-                         "同步完成前請不要開啟 osu!lazer 和 osu!stable，以確保資料完整。";
-        firstGo.IsEnabled = !running;
-        firstGo.Content = running ? "請先關閉 osu!lazer 和 osu!stable" : "開始同步";
+                         (c.CanLink
+                             ? "・空間：兩個遊戲在同一顆磁碟，用連結共用檔案，幾乎不佔額外空間\n"
+                             : "・空間：兩個遊戲不在同一顆磁碟（或磁碟不支援連結），檔案要複製一份：\n" +
+                               $"　stable 那邊約需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那邊約需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n") +
+                         (c.Fits
+                             ? (c.ToStable + c.ToLazer >= SyncService.LargeSync ? "數量較多，可能需要一段時間。" : "") +
+                               "同步完成前請不要開啟 osu!lazer 和 osu!stable，以確保資料完整。"
+                             : "空間不夠：請先清出空間後按「重新計算」，或把兩個遊戲放在同一顆磁碟，再到「設定」重新指定資料夾。");
+        firstGo.IsEnabled = !running || !c.Fits;
+        firstGo.Content = !c.Fits ? "重新計算" : running ? "請先關閉 osu!lazer 和 osu!stable" : "開始同步";
     }
 
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
@@ -109,7 +115,11 @@ public class MainWindow : Window
     Control statusTab()
     {
         syncNow.Click += (_, _) => service.RequestSync();
-        firstGo.Click += (_, _) => service.ConfirmFirstSync();
+        firstGo.Click += (_, _) =>
+        {
+            if (service.FirstSync?.Fits == false) service.RecountFirstSync();
+            else service.ConfirmFirstSync();
+        };
         firstPanel = new Border
         {
             IsVisible = false,

@@ -145,7 +145,7 @@ public sealed class SyncService : IDisposable
     }
 
     /// <summary>Beatmap sets the first sync of a folder pair would add each way; that pass waits for <see cref="ConfirmFirstSync"/>.</summary>
-    public (string PairId, int ToStable, int ToLazer)? FirstSync { get; private set; }
+    public FirstSyncPreview? FirstSync { get; private set; }
     public event Action? FirstSyncChanged;
     string? confirmedPair, countedAt;
 
@@ -157,13 +157,13 @@ public sealed class SyncService : IDisposable
         report("正在計算第一次同步的數量…");
         try
         {
-            var (toStable, toLazer) = new SyncEngine(p).Preview();
-            if (toStable + toLazer == 0)
+            var f = new SyncEngine(p).Preview();
+            if (f.ToStable + f.ToLazer == 0)
             {
                 confirmedPair = p.PairId; // nothing big to confirm: just sync
                 return false;
             }
-            FirstSync = (p.PairId, toStable, toLazer);
+            FirstSync = f;
             lastError = "";
             Stopped = false;
             report("第一次同步：請在「狀態」頁確認數量後開始");
@@ -171,6 +171,14 @@ public sealed class SyncService : IDisposable
         }
         catch (Exception e) { failed(e, sig); }
         return true;
+    }
+
+    /// <summary>Counts again on the next check, e.g. after the user freed disk space.</summary>
+    public void RecountFirstSync()
+    {
+        FirstSync = null;
+        countedAt = null;
+        FirstSyncChanged?.Invoke();
     }
 
     public void ConfirmFirstSync()

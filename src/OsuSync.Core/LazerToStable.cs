@@ -83,8 +83,16 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
     }
 
-    /// <summary>How many lazer sets the next pass would add to stable. Reads only (marks state the caller doesn't save).</summary>
-    public int CountPendingAdds(IReadOnlyList<StableBeatmap> stableMaps) => pendingAdds(stableOwn(stableMaps), liveSets()).Count;
+    /// <summary>
+    /// How many lazer sets the next pass would add to stable, and (when <paramref name="withBytes"/>) their size if copied.
+    /// Reads only (marks state the caller doesn't save).
+    /// </summary>
+    public (int Count, long Bytes) PendingAdds(IReadOnlyList<StableBeatmap> stableMaps, bool withBytes)
+    {
+        var sets = pendingAdds(stableOwn(stableMaps), liveSets());
+        long bytes = withBytes ? sets.SelectMany(x => x.Set.Files).Sum(f => new FileInfo(lz.FilePath(f.File.Hash)) is { Exists: true } fi ? fi.Length : 0) : 0;
+        return (sets.Count, bytes);
+    }
 
     List<BeatmapSetInfo> liveSets() => lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending && !s.Protected).ToList();
 

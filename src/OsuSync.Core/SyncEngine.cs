@@ -3,19 +3,49 @@ using OsuSync.Core.Stable;
 
 namespace OsuSync.Core;
 
+/// <summary>What the first sync of a folder pair would do. Byte counts are only measured when the folders can't share files by links.</summary>
+public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool CanLink, long BytesToStable, long BytesToLazer, long FreeStable, long FreeLazer)
+{
+    const long headroom = 1L << 30; // leave the games room to run
+
+    // shortcut: each direction is checked against its own drive; one drive without links (FAT/exFAT) shares its space between both copies. Sum them if that comes up.
+    public bool Fits => CanLink || (BytesToStable + headroom <= FreeStable && BytesToLazer + headroom <= FreeLazer);
+}
+
 /// <summary>One full sync pass. Each game's databases are only written while that game is closed.</summary>
 public class SyncEngine(SyncPaths p)
 {
-    /// <summary>Beatmap sets a first pass would add each way, without changing anything (state is not saved).</summary>
-    public (int ToStable, int ToLazer) Preview()
+    /// <summary>What a first pass would add each way, without changing the games (state is not saved).</summary>
+    public FirstSyncPreview Preview()
     {
         var st = SyncState.Load(p.StatePath);
         var rep = new SyncReport();
+        bool canLink = CanLink(p.LazerDir, p.StableDir);
         using var lz = LazerSnapshot.Open(p.LazerDir, p.DataDir);
         var (_, stableMaps) = File.Exists(p.OsuDb) ? OsuDb.Read(p.OsuDb) : (0, new List<StableBeatmap>());
-        int toStable = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep).CountPendingAdds(stableMaps);
+        var (toStable, bytesToStable) = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep).PendingAdds(stableMaps, !canLink);
         var plan = new StableToLazer(p, st, rep).Plan(lz, stableMaps, null, null, false);
-        return (toStable, plan.ImportFolders.Count + plan.UpdateSets.Count);
+        var folders = plan.ImportFolders.Concat(plan.UpdateSets.Select(u => u.Folder)).ToList();
+        long bytesToLazer = canLink ? 0 : folders.Sum(f => new DirectoryInfo(Path.Combine(p.Songs, f)).EnumerateFiles("*", SearchOption.AllDirectories).Sum(fi => fi.Length));
+        return new FirstSyncPreview(p.PairId, toStable, folders.Count, canLink, bytesToStable, bytesToLazer,
+            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace);
+    }
+
+    /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
+    public static bool CanLink(string lazerDir, string stableDir)
+    {
+        string src = Path.Combine(lazerDir, ".osu-sync-linktest"), dst = Path.Combine(stableDir, ".osu-sync-linktest");
+        try
+        {
+            File.Delete(dst);
+            File.WriteAllText(src, "x");
+            return new Linker().Link(src, dst) != LinkKind.Copy;
+        }
+        finally
+        {
+            File.Delete(src);
+            File.Delete(dst);
+        }
     }
 
     public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null)
