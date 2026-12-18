@@ -1,0 +1,44 @@
+using System.Text.Json;
+
+namespace OsuSync.Core;
+
+/// <summary>What the tool itself created on each side, so it only ever deletes its own work.</summary>
+public class SyncState
+{
+    /// <summary>lazer beatmap set ID → stable Songs folder the tool created for it.</summary>
+    public Dictionary<Guid, string> LazerSetsInStable { get; set; } = new();
+
+    /// <summary>lazer score ID → stable replay file name (Data/r) the tool wrote for it.</summary>
+    public Dictionary<Guid, string> LazerScoresInStable { get; set; } = new();
+
+    /// <summary>stable Songs folder → lazer beatmap set ID the tool imported it as.</summary>
+    public Dictionary<string, Guid> StableFoldersInLazer { get; set; } = new();
+
+    /// <summary>stable replay file name → lazer score ID the tool imported it as.</summary>
+    public Dictionary<string, Guid> StableScoresInLazer { get; set; } = new();
+
+    public Dictionary<string, CollectionState> Collections { get; set; } = new();
+
+    static readonly JsonSerializerOptions json = new() { WriteIndented = true };
+
+    public static SyncState Load(string path) =>
+        File.Exists(path) ? JsonSerializer.Deserialize<SyncState>(File.ReadAllText(path)) ?? new() : new();
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, json));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+}
+
+public class CollectionState
+{
+    /// <summary>Union of both sides after the last merge.</summary>
+    public HashSet<string> Base { get; set; } = new();
+
+    public HashSet<string> AddedToStable { get; set; } = new();
+    public HashSet<string> AddedToLazer { get; set; } = new();
+    public bool CreatedInStable { get; set; }
+    public bool CreatedInLazer { get; set; }
+}

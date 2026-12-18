@@ -6,6 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="ppy.osu.Game" Version="2026.1124.0" />
+    <ProjectReference Include="../src/OsuSync.Core/OsuSync.Core.csproj" />
   </ItemGroup>
 </Project>

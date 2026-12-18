@@ -1,0 +1,71 @@
+using System.Reflection;
+using osu.Game.Database;
+using Realms;
+
+namespace OsuSync.Core;
+
+public class SchemaMismatchException(ulong file, ulong supported) : Exception(
+    $"lazer 資料庫結構版本 {file} 與本工具支援的版本 {supported} 不同，為避免損壞已停止同步。請更新本工具（或 lazer）。")
+{
+    public ulong File = file, Supported = supported;
+}
+
+/// <summary>
+/// Read-only view of lazer's client.realm through a copy, so the live file (possibly in use by lazer) is never opened by us.
+/// Never use RealmAccess for reading: its constructor purges pending deletions and cleans the file store.
+/// </summary>
+public sealed class LazerSnapshot : IDisposable
+{
+    public readonly Realm Realm;
+    readonly string lazerDir;
+
+    public static readonly ulong SupportedSchema = Convert.ToUInt64(
+        typeof(RealmAccess).GetField("schema_version", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+
+    LazerSnapshot(string lazerDir, Realm realm) => (this.lazerDir, Realm) = (lazerDir, realm);
+
+    public string FilePath(string hash) => Path.Combine(lazerDir, "files", hash[..1], hash[..2], hash);
+
+    public static LazerSnapshot Open(string lazerDir, string cacheDir)
+    {
+        string src = Path.Combine(lazerDir, "client.realm");
+        string dir = Path.Combine(cacheDir, "lazer-snapshot");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.CreateDirectory(dir);
+        string dst = Path.Combine(dir, "client.realm");
+
+        // lazer may write while we copy; retry until the file didn't change during the copy.
+        for (int attempt = 0; ; attempt++)
+        {
+            var before = new FileInfo(src);
+            (long len, DateTime mtime) = (before.Length, before.LastWriteTimeUtc);
+            File.Copy(src, dst, true);
+            var after = new FileInfo(src);
+            if (after.Length == len && after.LastWriteTimeUtc == mtime) break;
+            if (attempt == 4) throw new IOException("client.realm 持續變動中，稍後再試");
+            Thread.Sleep(1000);
+        }
+
+        ulong fileSchema = ReadSchemaVersion(dst);
+        if (fileSchema != SupportedSchema) throw new SchemaMismatchException(fileSchema, SupportedSchema);
+
+        var realm = Realm.GetInstance(new RealmConfiguration(dst) { IsReadOnly = true, SchemaVersion = SupportedSchema });
+        return new LazerSnapshot(lazerDir, realm);
+    }
+
+    /// <summary>Schema version stored in a realm file, read without migrating it. Realm only exposes this internally.</summary>
+    public static ulong ReadSchemaVersion(string realmPath)
+    {
+        using var r = Realm.GetInstance(new RealmConfiguration(realmPath) { IsReadOnly = true, IsDynamic = true });
+        object handle = typeof(Realm).GetMembers(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                                     .Select(m => m switch
+                                     {
+                                         FieldInfo f when f.FieldType.Name == "SharedRealmHandle" => f.GetValue(r),
+                                         PropertyInfo p when p.PropertyType.Name == "SharedRealmHandle" => p.GetValue(r),
+                                         _ => null
+                                     }).First(x => x != null)!;
+        return (ulong)handle.GetType().GetMethod("GetSchemaVersion")!.Invoke(handle, null)!;
+    }
+
+    public void Dispose() => Realm.Dispose();
+}

@@ -62,3 +62,32 @@ public class StableDbTests
         Assert.True(found > 0);
     }
 }
+
+public class SyncedOutputCheck
+{
+    /// <summary>Checks a sync output dir (OSU_SYNC_TEST_STABLE): scores.db parses, every tool replay parses to EOF with stable's version.</summary>
+    [Fact]
+    public void ReplaysAreStableFormat()
+    {
+        string? dir = Environment.GetEnvironmentVariable("OSU_SYNC_TEST_STABLE");
+        if (dir == null) return;
+        var (v, db) = ScoresDb.Read(Path.Combine(dir, "scores.db"));
+        int checkedCount = 0;
+        foreach (var s in db.Values.SelectMany(l => l))
+        {
+            string f = Path.Combine(dir, "Data", "r", StableScoreFiles.ReplayFileName(s));
+            Assert.True(File.Exists(f), f);
+            using var r = new osu.Game.IO.Legacy.SerializationReader(File.OpenRead(f));
+            var h = StableScore.ReadHeader(r);
+            r.ReadBytes(r.ReadInt32());
+            r.ReadInt64();
+            if (h.Version != v) continue; // stable's own replays keep their original version
+            Assert.Equal(0, r.RemainingBytes);
+            Assert.Equal(s.Score, h.Score);
+            Assert.Equal(s.Mods, h.Mods);
+            checkedCount++;
+        }
+        Console.WriteLine($"tool-written replays verified: {checkedCount}");
+        Assert.True(checkedCount > 0);
+    }
+}

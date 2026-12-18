@@ -3,9 +3,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsuVersion>2026.1124.0</OsuVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Pinned: realm schema must equal the user's lazer (52). 2026.1203+ is schema 53 and would migrate client.realm. -->
-    <PackageReference Include="ppy.osu.Game" Version="2026.1124.0" />
+    <PackageReference Include="ppy.osu.Game" Version="$(OsuVersion)" />
+    <PackageReference Include="ppy.osu.Game.Rulesets.Osu" Version="$(OsuVersion)" />
+    <PackageReference Include="ppy.osu.Game.Rulesets.Taiko" Version="$(OsuVersion)" />
+    <PackageReference Include="ppy.osu.Game.Rulesets.Catch" Version="$(OsuVersion)" />
+    <PackageReference Include="ppy.osu.Game.Rulesets.Mania" Version="$(OsuVersion)" />
   </ItemGroup>
 </Project>

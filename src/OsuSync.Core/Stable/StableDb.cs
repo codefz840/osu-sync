@@ -116,6 +116,54 @@ public class StableScore
     public double? TargetPracticeAccuracy;
 
     public const int TargetPracticeMod = 1 << 23;
+
+    /// <summary>Fields shared by a scores.db entry and the start of an .osr file.</summary>
+    public static StableScore ReadHeader(SerializationReader r) => new()
+    {
+        Mode = r.ReadByte(), Version = r.ReadInt32(),
+        BeatmapMd5 = r.ReadString(), Player = r.ReadString(), ReplayMd5 = r.ReadString(),
+        Count300 = r.ReadInt16(), Count100 = r.ReadInt16(), Count50 = r.ReadInt16(),
+        CountGeki = r.ReadInt16(), CountKatu = r.ReadInt16(), CountMiss = r.ReadInt16(),
+        Score = r.ReadInt32(), MaxCombo = r.ReadInt16(), Perfect = r.ReadBoolean(), Mods = r.ReadInt32(),
+        Lifebar = r.ReadString(), Timestamp = r.ReadInt64(),
+    };
+
+    public void WriteHeader(SerializationWriter w)
+    {
+        w.Write(Mode); w.Write(Version);
+        w.Write(BeatmapMd5); w.Write(Player); w.Write(ReplayMd5);
+        w.Write(Count300); w.Write(Count100); w.Write(Count50);
+        w.Write(CountGeki); w.Write(CountKatu); w.Write(CountMiss);
+        w.Write(Score); w.Write(MaxCombo); w.Write(Perfect); w.Write(Mods);
+        w.Write(Lifebar); w.Write(Timestamp);
+    }
+}
+
+public static class Osr
+{
+    /// <summary>
+    /// Rewrites a lazer-encoded replay as a stable one: stable's version number, the given (classic) score,
+    /// and without lazer's trailing score-info block. Returns the header (with the patched values).
+    /// </summary>
+    public static StableScore ToStable(string lazerOsr, string stableOsr, int stableVersion, int classicScore, int legacyMods, long timestamp)
+    {
+        using var r = new SerializationReader(File.OpenRead(lazerOsr));
+        var h = StableScore.ReadHeader(r);
+        byte[] frames = r.ReadBytes(r.ReadInt32());
+        h.OnlineId = r.ReadInt64();
+        h.Version = stableVersion;
+        h.Score = classicScore;
+        h.Mods = legacyMods;
+        h.Timestamp = timestamp;
+
+        AtomicFile.Write(stableOsr, w =>
+        {
+            h.WriteHeader(w);
+            w.WriteByteArray(frames); // length-prefixed
+            w.Write(h.OnlineId);
+        });
+        return h;
+    }
 }
 
 public static class StableScoreFiles
@@ -137,15 +185,7 @@ public static class ScoresDb
             var scores = new List<StableScore>();
             for (int j = r.ReadInt32(); j > 0; j--)
             {
-                var s = new StableScore
-                {
-                    Mode = r.ReadByte(), Version = r.ReadInt32(),
-                    BeatmapMd5 = r.ReadString(), Player = r.ReadString(), ReplayMd5 = r.ReadString(),
-                    Count300 = r.ReadInt16(), Count100 = r.ReadInt16(), Count50 = r.ReadInt16(),
-                    CountGeki = r.ReadInt16(), CountKatu = r.ReadInt16(), CountMiss = r.ReadInt16(),
-                    Score = r.ReadInt32(), MaxCombo = r.ReadInt16(), Perfect = r.ReadBoolean(), Mods = r.ReadInt32(),
-                    Lifebar = r.ReadString(), Timestamp = r.ReadInt64(),
-                };
+                var s = StableScore.ReadHeader(r);
                 if (r.ReadInt32() != -1) throw new InvalidDataException("scores.db: expected -1 marker");
                 s.OnlineId = r.ReadInt64();
                 if ((s.Mods & StableScore.TargetPracticeMod) != 0) s.TargetPracticeAccuracy = r.ReadDouble();
@@ -167,12 +207,7 @@ public static class ScoresDb
             w.Write(scores.Count);
             foreach (var s in scores)
             {
-                w.Write(s.Mode); w.Write(s.Version);
-                w.Write(s.BeatmapMd5); w.Write(s.Player); w.Write(s.ReplayMd5);
-                w.Write(s.Count300); w.Write(s.Count100); w.Write(s.Count50);
-                w.Write(s.CountGeki); w.Write(s.CountKatu); w.Write(s.CountMiss);
-                w.Write(s.Score); w.Write(s.MaxCombo); w.Write(s.Perfect); w.Write(s.Mods);
-                w.Write(s.Lifebar); w.Write(s.Timestamp);
+                s.WriteHeader(w);
                 w.Write(-1);
                 w.Write(s.OnlineId);
                 if ((s.Mods & StableScore.TargetPracticeMod) != 0) w.Write(s.TargetPracticeAccuracy ?? 0);
