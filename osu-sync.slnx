@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/OsuSync.Core/OsuSync.Core.csproj" />
+  <Project Path="tests/OsuSync.Tests/OsuSync.Tests.csproj" />
+</Solution>

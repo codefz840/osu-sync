@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pinned: realm schema must equal the user's lazer (52). 2026.1203+ is schema 53 and would migrate client.realm. -->
+    <PackageReference Include="ppy.osu.Game" Version="2026.1124.0" />
+  </ItemGroup>
+</Project>

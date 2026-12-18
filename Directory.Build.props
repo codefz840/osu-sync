@@ -1,0 +1,9 @@
+<Project>
+  <!-- Build output on btrfs: building on the NTFS (ntfs-3g) share is slow. -->
+  <PropertyGroup>
+    <BuildRoot>$(HOME)/workspace/osu-sync/build/$(MSBuildProjectName)/</BuildRoot>
+    <BuildRoot Condition="'$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)build/$(MSBuildProjectName)/</BuildRoot>
+    <BaseOutputPath>$(BuildRoot)bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(BuildRoot)obj/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>
