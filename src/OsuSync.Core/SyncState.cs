@@ -6,7 +6,7 @@ namespace OsuSync.Core;
 public class SyncState
 {
     /// <summary>lazer beatmap set ID → stable Songs folder the tool created for it.</summary>
-    public Dictionary<Guid, string> LazerSetsInStable { get; set; } = new();
+    public Dictionary<Guid, SyncedSet> LazerSetsInStable { get; set; } = new();
 
     /// <summary>lazer score ID → stable replay file name (Data/r) the tool wrote for it.</summary>
     public Dictionary<Guid, string> LazerScoresInStable { get; set; } = new();
@@ -30,6 +30,13 @@ public class SyncState
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, json));
         File.Move(path + ".tmp", path, overwrite: true);
     }
+}
+
+/// <param name="LinkedAt">A linked .osu modified after this was edited in place by stable (shared with lazer's copy).</param>
+public record SyncedSet(string Folder, DateTime LinkedAt)
+{
+    /// <summary>.osu files already detached after a stable edit; they're stable's own now.</summary>
+    public HashSet<string> Detached { get; init; } = new();
 }
 
 public class CollectionState

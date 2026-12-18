@@ -14,7 +14,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
     /// <summary>Links lazer beatmap sets stable doesn't have into Songs; trashes tool-made folders whose lazer set is gone.</summary>
     public void Beatmaps(IReadOnlyList<StableBeatmap> stableMaps)
     {
-        var ours = st.LazerSetsInStable.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ours = st.LazerSetsInStable.Values.Select(x => x.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var theirs = stableMaps.Where(m => !ours.Contains(m.Folder)).ToList(); // osu!.db also lists our folders once stable scanned them
         var md5s = theirs.Select(m => m.Md5).ToHashSet();
         var setIds = theirs.Where(m => m.SetId > 0).Select(m => m.SetId).ToHashSet();
@@ -29,7 +29,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             rep.Add($"⚠ lazer 少了 {gone.Count} 個已同步的圖組，數量異常，本次不刪除 stable 的對應資料夾");
         else
         {
-            foreach (var (id, folder) in gone)
+            foreach (var (id, (folder, _)) in gone)
             {
                 trash.Move(Path.Combine(p.Songs, folder));
                 st.LazerSetsInStable.Remove(id);
@@ -37,6 +37,8 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 rep.Add($"移到回收區：{folder}");
             }
         }
+
+        detectEditedOsuFiles(sets);
 
         string staging = Path.Combine(p.StableDir, "osu-sync-staging");
         foreach (var set in sets)
@@ -55,16 +57,43 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             // Build outside Songs, then move in, so stable never sees a half-linked folder.
             string stage = Path.Combine(staging, folder);
             if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            var linkedAt = DateTime.UtcNow;
             foreach (var f in set.Files)
-                rep.Linker.Link(lz.FilePath(f.File.Hash), Path.Combine(stage, f.Filename),
-                    allowHardlink: !f.Filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase));
+                rep.Linker.Link(lz.FilePath(f.File.Hash), Path.Combine(stage, f.Filename));
             Directory.Move(stage, dir);
 
-            st.LazerSetsInStable[set.ID] = folder;
+            st.LazerSetsInStable[set.ID] = new SyncedSet(folder, linkedAt);
             rep.SetsLinked++;
         }
 
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
+    }
+
+    /// <summary>
+    /// .osu files are hardlinked too (user's choice, saves ~0.8 GB). If stable's editor rewrote one in place, lazer's copy changed with it:
+    /// give stable its own copy of the edit and tell the user lazer's map needs a re-download.
+    /// </summary>
+    void detectEditedOsuFiles(List<BeatmapSetInfo> sets)
+    {
+        foreach (var set in sets)
+        {
+            if (!st.LazerSetsInStable.TryGetValue(set.ID, out var synced)) continue;
+            foreach (var f in set.Files.Where(f => f.Filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase) && !synced.Detached.Contains(f.Filename)))
+            {
+                var file = new FileInfo(Path.Combine(p.Songs, synced.Folder, f.Filename));
+                if (!file.Exists || file.LastWriteTimeUtc <= synced.LinkedAt) continue;
+
+                string hash;
+                using (var fs = file.OpenRead()) hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fs));
+                if (hash == f.File.Hash) continue;
+
+                string tmp = file.FullName + ".osusync-tmp";
+                File.Copy(file.FullName, tmp);
+                File.Move(tmp, file.FullName, overwrite: true); // replaces the link with an independent copy
+                synced.Detached.Add(f.Filename);
+                rep.Add($"⚠ stable 編輯器改過 {synced.Folder}/{f.Filename}，已斷開連結；lazer 裡這張圖的檔案也被改到，請在 lazer 重新下載此圖");
+            }
+        }
     }
 
     /// <summary>Adds stable-representable lazer scores to scores.db + Data/r; removes tool-added ones lazer deleted. Stable must be closed.</summary>
