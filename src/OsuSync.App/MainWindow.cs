@@ -20,8 +20,12 @@ public class MainWindow : Window
     readonly ObservableCollection<TrashItem> trash = new();
     TabControl tabs = null!;
 
-    public MainWindow(AppConfig config, SyncService service)
+    readonly Action? quit;
+
+    /// <param name="quit">Exits the whole app (not just this window); the button for it is there for desktops without a tray.</param>
+    public MainWindow(AppConfig config, SyncService service, Action? quit = null)
     {
+        this.quit = quit;
         this.config = config;
         this.service = service;
         Title = "osu-sync";
@@ -159,10 +163,17 @@ public class MainWindow : Window
                 welcome,
                 new TextBlock { Text = "osu!lazer 資料夾" }, pathRow(lazer), lazerErr,
                 new TextBlock { Text = "osu!stable 資料夾" }, pathRow(stable), stableErr,
-                save, msg, autostart, rescan,
+                save, msg, autostart, rescan, quitButton(),
                 new TextBlock { Text = $"資料與紀錄：{AppConfig.DataDir}", Opacity = 0.6 },
             }
         };
+    }
+
+    Control quitButton()
+    {
+        var b = new Button { Content = "結束 osu-sync（停止背景同步）", IsVisible = quit != null };
+        b.Click += (_, _) => quit?.Invoke();
+        return b;
     }
 
     static TextBlock errorText() => new() { Foreground = Avalonia.Media.Brushes.IndianRed, IsVisible = false };

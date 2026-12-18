@@ -16,6 +16,9 @@ public class AppConfig
     /// <summary>The one-time offer to free space by linking stable's existing files to lazer's was taken or declined.</summary>
     public bool SpaceScanDone { get; set; }
 
+    /// <summary>Closing the window keeps the tool running in the tray; the user is told so the first time.</summary>
+    public bool CloseHintShown { get; set; }
+
     /// <summary>OSU_SYNC_DATA overrides it (tests), so XDG_DATA_HOME stays the user's own for the games the tool launches.</summary>
     public static string DataDir => Environment.GetEnvironmentVariable("OSU_SYNC_DATA") is { Length: > 0 } d ? d
         : OperatingSystem.IsWindows()

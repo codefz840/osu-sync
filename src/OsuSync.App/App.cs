@@ -42,12 +42,26 @@ public class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    public void Quit()
+    {
+        quit.Cancel();
+        service.Dispose();
+        ((IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!).Shutdown();
+    }
+
     public void ShowWindow()
     {
         if (window == null)
         {
-            window = new MainWindow(config, service);
-            window.Closed += (_, _) => window = null; // closing the window only hides to tray; the service keeps running
+            window = new MainWindow(config, service, Quit);
+            window.Closed += (_, _) =>
+            {
+                window = null; // closing the window only hides to tray; the service keeps running
+                if (config.CloseHintShown) return;
+                Notifier.Show("osu-sync 會在背景繼續同步。要重新打開或結束，請點系統匣的圖示（或再開一次 osu-sync）。");
+                config.CloseHintShown = true;
+                config.Save();
+            };
         }
         window.Show();
         window.Activate();
@@ -61,12 +75,7 @@ public class App : Application
         var sync = new NativeMenuItem("立即同步");
         sync.Click += (_, _) => service.RequestSync();
         var exit = new NativeMenuItem("結束");
-        exit.Click += (_, _) =>
-        {
-            quit.Cancel();
-            service.Dispose();
-            desktop.Shutdown();
-        };
+        exit.Click += (_, _) => Quit();
         menu.Items.Add(open);
         menu.Items.Add(sync);
         menu.Items.Add(new NativeMenuItemSeparator());
