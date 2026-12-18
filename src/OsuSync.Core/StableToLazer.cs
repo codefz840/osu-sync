@@ -47,13 +47,24 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             string folder = Path.GetFileName(dir);
             if (ours.Contains(folder) || st.StableFoldersInLazer.ContainsKey(folder) || st.KnownStableFolders.Contains(folder)) continue;
 
-            // Folders stable hasn't scanned yet aren't in osu!.db: hash their .osu files ourselves.
-            var md5s = dbByFolder.TryGetValue(folder, out var maps)
-                ? maps.Select(m => m.Md5).ToList()
-                : Directory.EnumerateFiles(dir, "*.osu").Select(fileMd5).ToList();
+            // Folders stable hasn't scanned yet aren't in osu!.db: read their .osu files ourselves.
+            List<string> md5s;
+            int setId;
+            if (dbByFolder.TryGetValue(folder, out var maps))
+            {
+                md5s = maps.Select(m => m.Md5).ToList();
+                setId = maps.FirstOrDefault(m => m.SetId > 0)?.SetId ?? 0;
+            }
+            else
+            {
+                var osuFiles = Directory.EnumerateFiles(dir, "*.osu").ToList();
+                md5s = osuFiles.Select(fileMd5).ToList();
+                setId = osuFiles.Select(osuSetId).FirstOrDefault(x => x > 0);
+            }
             if (md5s.Count == 0) continue;
 
-            int setId = maps?.FirstOrDefault(m => m.SetId > 0)?.SetId ?? 0;
+            // Same online set ID in lazer = another version of the same map. Importing it would make lazer treat it as an update
+            // and mark its own version for deletion, so leave such pairs alone (as lazer→stable does).
             if (md5s.Any(lazerMd5.Contains) || (setId > 0 && lazerSetIds.Contains(setId)))
                 st.KnownStableFolders.Add(folder);
             else
@@ -113,6 +124,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         }
 
         var importer = new BeatmapImporter(storage, realm);
+        var existing = realm.Run(r => r.All<BeatmapSetInfo>().AsEnumerable().Select(x => x.ID).ToHashSet());
         foreach (string folder in plan.ImportFolders)
         {
             var live = importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
@@ -122,8 +134,15 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
                 continue;
             }
 
-            st.StableFoldersInLazer[folder] = live.ID;
             st.KnownLazerSets.Add(live.ID);
+            // lazer returns its existing set for duplicate content (e.g. "Song" and "Song(1)" folders): only a new set is the tool's to delete later.
+            if (!existing.Add(live.ID))
+            {
+                st.KnownStableFolders.Add(folder);
+                continue;
+            }
+
+            st.StableFoldersInLazer[folder] = live.ID;
             rep.SetsImported++;
         }
 
@@ -145,7 +164,18 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             CollectionSync.WriteLazer(realm, plan.Collections);
     }
 
-    static string fileMd5(string path)
+    /// <summary>BeatmapSetID from an .osu file's [Metadata] section, or 0.</summary>
+    static int osuSetId(string path)
+    {
+        foreach (string line in File.ReadLines(path))
+        {
+            if (line.StartsWith("BeatmapSetID:", StringComparison.Ordinal)) return int.TryParse(line.AsSpan(13).Trim(), out int id) ? id : 0;
+            if (line.StartsWith("[HitObjects]", StringComparison.Ordinal)) break;
+        }
+        return 0;
+    }
+
+        static string fileMd5(string path)
     {
         using var fs = File.OpenRead(path);
         return Convert.ToHexStringLower(MD5.HashData(fs));

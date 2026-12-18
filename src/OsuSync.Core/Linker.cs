@@ -60,6 +60,30 @@ public class Linker
         return ok;
     }
 
+    /// <summary>Whether two paths are the same file on disk (already hardlinked).</summary>
+    public static bool SameFile(string a, string b) => fileId(a) == fileId(b);
+
+    static (ulong, ulong) fileId(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var info = new byte[52]; // BY_HANDLE_FILE_INFORMATION
+            if (!GetFileInformationByHandle(h, info)) throw new IOException($"cannot stat {path}");
+            return (BitConverter.ToUInt32(info, 28), (ulong)BitConverter.ToUInt32(info, 44) << 32 | BitConverter.ToUInt32(info, 48));
+        }
+
+        var buf = new byte[256]; // struct stat: st_dev, st_ino lead on x86_64 and arm64
+        if (stat(path, buf) != 0) throw new IOException($"cannot stat {path}");
+        return (BitConverter.ToUInt64(buf, 0), BitConverter.ToUInt64(buf, 8));
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int stat(string path, byte[] buf);
+
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, byte[] info);
+
     const ulong FICLONE = 0x40049409;
     const int EPERM = 1, EXDEV = 18, ENOSYS = 38, ENOTSUP = 95; // Linux errno
     const int ERROR_INVALID_FUNCTION = 1, ERROR_NOT_SAME_DEVICE = 17, ERROR_NOT_SUPPORTED = 50; // Win32

@@ -91,3 +91,22 @@ public class SyncedOutputCheck
         Assert.True(checkedCount > 0);
     }
 }
+
+public class LinkerTests
+{
+    [Fact]
+    public void HardlinkIsSameFileAndCopyIsNot()
+    {
+        string dir = Directory.CreateTempSubdirectory("osusync-link").FullName;
+        string src = Path.Combine(dir, "a.bin");
+        File.WriteAllBytes(src, [1, 2, 3]);
+
+        var kind = new OsuSync.Core.Linker().Link(src, Path.Combine(dir, "sub", "b.bin"));
+        Assert.NotEqual(OsuSync.Core.LinkKind.Copy, kind); // tmp is on a local fs that supports links
+        Assert.Equal(kind == OsuSync.Core.LinkKind.Hardlink, OsuSync.Core.Linker.SameFile(src, Path.Combine(dir, "sub", "b.bin")));
+
+        File.Copy(src, Path.Combine(dir, "c.bin"));
+        Assert.False(OsuSync.Core.Linker.SameFile(src, Path.Combine(dir, "c.bin")));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(dir, "sub", "b.bin")));
+    }
+}

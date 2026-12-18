@@ -26,6 +26,9 @@ public class SyncState
 
     public Dictionary<string, CollectionState> Collections { get; set; } = new();
 
+    /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>
+    public long SavedBytes { get; set; }
+
     static readonly JsonSerializerOptions json = new() { WriteIndented = true };
 
     public static SyncState Load(string path) =>

@@ -1,0 +1,64 @@
+using System.Text.Json;
+
+namespace OsuSync.Core;
+
+public class AppConfig
+{
+    public string LazerDir { get; set; } = "";
+    public string StableDir { get; set; } = "";
+
+    /// <summary>Autostart is turned on at first launch (the default); after that the user's toggle wins.</summary>
+    public bool AutostartInitialized { get; set; }
+
+    public static string DataDir => OperatingSystem.IsWindows()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu-sync")
+        : Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osu-sync");
+
+    static string home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    static string path => Path.Combine(DataDir, "config.json");
+
+    public SyncPaths Paths => new(LazerDir, StableDir, DataDir);
+
+    public bool IsValid => File.Exists(Path.Combine(LazerDir, "client.realm")) && File.Exists(Path.Combine(StableDir, "osu!.db"));
+
+    public static AppConfig Load()
+    {
+        var c = File.Exists(path) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path)) ?? new() : new();
+        if (c.LazerDir == "") c.LazerDir = guessLazer();
+        if (c.StableDir == "") c.StableDir = guessStable(c.LazerDir);
+        return c;
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(DataDir);
+        File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    /// <summary>lazer's own pointer to a custom data location (storage.ini), else its default folder.</summary>
+    static string guessLazer()
+    {
+        string dflt = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu")
+            : Path.Combine(home, ".local", "share", "osu");
+        string ini = Path.Combine(dflt, "storage.ini");
+        if (File.Exists(ini))
+        {
+            string? line = File.ReadLines(ini).FirstOrDefault(l => l.StartsWith("FullPath", StringComparison.Ordinal));
+            string? custom = line?.Split('=', 2)[1].Trim();
+            if (!string.IsNullOrEmpty(custom) && Directory.Exists(custom)) return custom;
+        }
+        return dflt;
+    }
+
+    static string guessStable(string lazerDir)
+    {
+        var candidates = new List<string>();
+        if (Path.GetDirectoryName(lazerDir) is { } parent)
+            candidates.AddRange(new[] { "osustable", "osu!", "osu" }.Select(n => Path.Combine(parent, n)));
+        candidates.Add(OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu!")
+            : Path.Combine(home, ".local", "share", "osu-wine", "osu!"));
+        return candidates.FirstOrDefault(c => File.Exists(Path.Combine(c, "osu!.db"))) ?? "";
+    }
+}

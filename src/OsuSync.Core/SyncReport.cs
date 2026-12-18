@@ -5,6 +5,7 @@ public class SyncReport
     public int SetsLinked, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
     public int SetsImported, SetsDeletedInLazer, ScoresImported;
     public bool CollectionsChanged;
+    public long TotalSavedBytes;
     public readonly List<string> Log = new();
     public Linker Linker = new();
 

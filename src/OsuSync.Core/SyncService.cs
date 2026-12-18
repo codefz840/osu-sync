@@ -1,0 +1,104 @@
+namespace OsuSync.Core;
+
+/// <summary>
+/// Background loop: polls a few file timestamps and the game processes every few seconds.
+/// Syncs once things have been quiet for <see cref="Debounce"/>, when a game closes (flushing writes that waited for it), or on request.
+/// Polling instead of FileSystemWatcher: change events are unreliable over ntfs-3g/FUSE, and this is only 6 stat calls.
+/// </summary>
+public sealed class SyncService : IDisposable
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(3), Debounce = TimeSpan.FromSeconds(10);
+
+    public event Action<SyncReport>? Synced;
+    public event Action<string>? StatusChanged;
+
+    public (bool Lazer, bool Stable) Games { get; private set; }
+    public bool Busy => busy == 1;
+    int busy;
+
+    readonly Func<AppConfig> config;
+    readonly Timer timer;
+    string lastSeen = "", lastSynced = "";
+    DateTime lastChange;
+    bool requested = true; // sync once at startup
+
+    public SyncService(Func<AppConfig> config)
+    {
+        this.config = config;
+        timer = new Timer(_ => tick(), null, TimeSpan.Zero, Interval);
+    }
+
+    public void RequestSync() => requested = true;
+
+    /// <summary>Runs work that writes sync state or game files (dedupe, restore) while no sync runs. False if a sync is in progress.</summary>
+    public bool TryRunExclusive(Action action)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) == 1) return false;
+        try { action(); }
+        finally { busy = 0; }
+        RequestSync();
+        return true;
+    }
+
+    void tick()
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) == 1) return; // a sync can outlast the interval
+        try { check(); }
+        finally { busy = 0; }
+    }
+
+    void check()
+    {
+        var cfg = config();
+        if (!cfg.IsValid)
+        {
+            StatusChanged?.Invoke("路徑設定無效，請在設定中指定 lazer 與 stable 資料夾");
+            return;
+        }
+
+        var p = cfg.Paths;
+        var games = GameDetector.Detect(p.StableDir);
+        bool gameClosed = (Games.Lazer && !games.Lazer) || (Games.Stable && !games.Stable);
+        Games = games;
+
+        string sig = signature(p);
+        if (sig != lastSeen)
+        {
+            lastSeen = sig;
+            lastChange = DateTime.UtcNow;
+        }
+
+        bool settled = sig != lastSynced && DateTime.UtcNow - lastChange >= Debounce;
+        if (!(requested || gameClosed || settled)) return;
+
+        requested = false;
+        StatusChanged?.Invoke("同步中…");
+        try
+        {
+            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable);
+            lastSynced = signature(p); // our own writes shouldn't trigger another pass
+            lastSeen = lastSynced;
+            Synced?.Invoke(rep);
+            StatusChanged?.Invoke(status(games));
+        }
+        catch (SchemaMismatchException e)
+        {
+            lastSynced = sig; // don't retry until something changes
+            StatusChanged?.Invoke(e.Message);
+        }
+        catch (Exception e)
+        {
+            lastSynced = sig;
+            StatusChanged?.Invoke($"同步失敗：{e.Message}");
+            File.AppendAllText(Path.Combine(p.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
+        }
+    }
+
+    static string status((bool Lazer, bool Stable) g) =>
+        $"已同步 {DateTime.Now:HH:mm:ss}" + (g.Lazer ? "（lazer 執行中：寫入 lazer 的項目等它關閉）" : "") + (g.Stable ? "（stable 執行中：分數與收藏夾等它關閉）" : "");
+
+    static string signature(SyncPaths p) => string.Join('|',
+        new[] { p.Realm, p.OsuDb, p.ScoresDb, p.CollectionDb, p.Songs, p.ReplayDir }.Select(f => (Directory.Exists(f) ? Directory.GetLastWriteTimeUtc(f) : File.GetLastWriteTimeUtc(f)).Ticks));
+
+    public void Dispose() => timer.Dispose();
+}

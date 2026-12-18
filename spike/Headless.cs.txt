@@ -1,0 +1,28 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using OsuSync.App;
+using OsuSync.Core;
+
+// Headless screenshot harness. Env XDG_DATA_HOME must point to a scratch dir with config.json (test paths).
+AppBuilder.Configure<TestApp>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+var config = AppConfig.Load();
+using var service = new SyncService(() => config);
+var w = new MainWindow(config, service);
+w.Show();
+var until = DateTime.UtcNow.AddSeconds(double.Parse(args[1]));
+while (DateTime.UtcNow < until) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(100); }
+var tabs = (TabControl)w.Content!;
+for (int i = 0; i < 4; i++)
+{
+    tabs.SelectedIndex = i;
+    Dispatcher.UIThread.RunJobs();
+    w.CaptureRenderedFrame()!.Save(Path.Combine(args[0], $"tab{i}.png"));
+}
+
+class TestApp : Application
+{
+    public override void Initialize() => Styles.Add(new FluentTheme());
+}

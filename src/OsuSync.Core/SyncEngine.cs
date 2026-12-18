@@ -46,6 +46,9 @@ public class SyncEngine(SyncPaths p)
             }
         }
 
+        st.SavedBytes += rep.Linker.BytesByKind[LinkKind.Hardlink] + rep.Linker.BytesByKind[LinkKind.Reflink];
+        rep.TotalSavedBytes = st.SavedBytes;
+
         // Saved only after everything succeeded: on an exception the next run recomputes from the last good state.
         st.Save(p.StatePath);
         return rep;

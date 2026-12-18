@@ -1,0 +1,68 @@
+using System.Security.Cryptography;
+using osu.Game.Models;
+
+namespace OsuSync.Core;
+
+/// <summary>
+/// Finds files in stable's own Songs folders whose content lazer already stores, and replaces them with links to lazer's copy.
+/// .osu files are left alone: stable's editor may rewrite them in place, and these folders aren't covered by the tool's edit detection.
+/// </summary>
+public static class Dedupe
+{
+    public record Candidate(string StablePath, string LazerBlob, long Size);
+
+    public static List<Candidate> Scan(SyncPaths p, IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
+    {
+        var st = SyncState.Load(p.StatePath);
+        var ours = st.LazerSetsInStable.Values.Select(x => x.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        HashSet<string> lazerHashes;
+        using (var lz = LazerSnapshot.Open(p.LazerDir, p.DataDir))
+            lazerHashes = lz.Realm.All<RealmFile>().ToList().Select(f => f.Hash).ToHashSet();
+
+        var files = Directory.EnumerateDirectories(p.Songs)
+                             .Where(d => !ours.Contains(Path.GetFileName(d)))
+                             .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
+                             .Where(f => !f.EndsWith(".osu", StringComparison.OrdinalIgnoreCase))
+                             .ToList();
+
+        var result = new List<Candidate>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report((i, files.Count));
+            string hash;
+            using (var fs = File.OpenRead(files[i])) hash = Convert.ToHexStringLower(SHA256.HashData(fs));
+            if (!lazerHashes.Contains(hash)) continue;
+
+            string blob = LazerSnapshot.BlobPath(p.LazerDir, hash);
+            if (File.Exists(blob) && !Linker.SameFile(blob, files[i]))
+                result.Add(new Candidate(files[i], blob, new FileInfo(files[i]).Length));
+        }
+        progress?.Report((files.Count, files.Count));
+        return result;
+    }
+
+    /// <summary>Swaps each file for a link to lazer's identical copy. The link is made beside it first, then renamed over it, so a file never goes missing.</summary>
+    public static long Apply(SyncPaths p, IEnumerable<Candidate> candidates)
+    {
+        long saved = 0;
+        var linker = new Linker();
+        foreach (var c in candidates)
+        {
+            string tmp = c.StablePath + ".osusync-tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            if (linker.Link(c.LazerBlob, tmp) == LinkKind.Copy)
+            {
+                File.Delete(tmp); // no space saved by a copy
+                continue;
+            }
+            File.Move(tmp, c.StablePath, overwrite: true);
+            saved += c.Size;
+        }
+        var st = SyncState.Load(p.StatePath);
+        st.SavedBytes += saved;
+        st.Save(p.StatePath);
+        return saved;
+    }
+}
