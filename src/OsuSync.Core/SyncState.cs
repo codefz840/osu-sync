@@ -21,6 +21,9 @@ public class SyncState
 
     public HashSet<string> KnownStableFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Set after the first stable→lazer scan; later same-set-ID folders are updates downloaded in stable.</summary>
+    public bool StableScanned { get; set; }
+
     /// <summary>stable replay file name → lazer score ID the tool imported it as.</summary>
     public Dictionary<string, Guid> StableScoresInLazer { get; set; } = new();
 
