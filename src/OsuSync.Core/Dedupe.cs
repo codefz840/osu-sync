@@ -24,6 +24,7 @@ public static class Dedupe
                              .Where(d => !ours.Contains(Path.GetFileName(d)))
                              .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
                              .Where(f => !f.EndsWith(".osu", StringComparison.OrdinalIgnoreCase))
+                             .Where(f => new FileInfo(f).Length >= 4096) // under a block linking saves nothing (btrfs even keeps such files inline, unshareable)
                              .ToList();
 
         var result = new List<Candidate>();
@@ -36,7 +37,7 @@ public static class Dedupe
             if (!lazerHashes.Contains(hash)) continue;
 
             string blob = LazerSnapshot.BlobPath(p.LazerDir, hash);
-            if (File.Exists(blob) && !Linker.SameFile(blob, files[i]) && Linker.LinkCount(blob) < Linker.MaxLinks)
+            if (File.Exists(blob) && !Linker.Shares(blob, files[i]) && Linker.LinkCount(blob) < Linker.MaxLinks)
                 result.Add(new Candidate(files[i], blob, new FileInfo(files[i]).Length));
         }
         progress?.Report((files.Count, files.Count));

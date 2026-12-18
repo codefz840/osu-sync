@@ -69,6 +69,32 @@ public class Linker
     /// <summary>Whether two paths are the same file on disk (already hardlinked).</summary>
     public static bool SameFile(string a, string b) => fileInfo(a).Id == fileInfo(b).Id;
 
+    /// <summary>
+    /// Whether two paths already share their data: one file (hardlink), or on Linux the same first extent on disk (reflink; distinct
+    /// files only share an extent through a reflink or dedupe). Without this a reflinked copy looks like a duplicate still to free.
+    /// </summary>
+    public static bool Shares(string a, string b) => SameFile(a, b) || (OperatingSystem.IsLinux() && firstExtent(a) is { } x && x == firstExtent(b));
+
+    /// <summary>Physical address of a file's first data extent, via FIEMAP; null for empty, inline or not-yet-allocated data, or no FIEMAP.</summary>
+    static ulong? firstExtent(string path)
+    {
+        var buf = new byte[32 + 56]; // struct fiemap header + one struct fiemap_extent
+        BitConverter.TryWriteBytes(buf.AsSpan(8), ulong.MaxValue); // fm_length: whole file
+        BitConverter.TryWriteBytes(buf.AsSpan(16), FIEMAP_FLAG_SYNC); // flush delayed allocation first
+        BitConverter.TryWriteBytes(buf.AsSpan(24), 1u); // fm_extent_count
+        using (var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            if (ioctl((int)h.DangerousGetHandle(), FS_IOC_FIEMAP, buf) != 0) return null;
+        if (BitConverter.ToUInt32(buf, 20) == 0) return null; // fm_mapped_extents
+        if ((BitConverter.ToUInt32(buf, 32 + 40) & (FIEMAP_EXTENT_UNKNOWN | FIEMAP_EXTENT_DELALLOC | FIEMAP_EXTENT_DATA_INLINE)) != 0) return null;
+        return BitConverter.ToUInt64(buf, 32 + 8); // fe_physical
+    }
+
+    const ulong FS_IOC_FIEMAP = 0xC020660B;
+    const uint FIEMAP_FLAG_SYNC = 1, FIEMAP_EXTENT_UNKNOWN = 2, FIEMAP_EXTENT_DELALLOC = 4, FIEMAP_EXTENT_DATA_INLINE = 0x200;
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int ioctl(int fd, ulong request, byte[] arg);
+
     public static long LinkCount(string path) => fileInfo(path).Links;
 
     static ((ulong, ulong) Id, long Links) fileInfo(string path)

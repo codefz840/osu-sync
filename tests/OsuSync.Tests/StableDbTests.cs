@@ -206,3 +206,20 @@ public class FirstSyncPreviewTests
         Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
     }
 }
+
+public class ShareTests
+{
+    [Fact]
+    public void ACopySharesNothingButAHardlinkOrReflinkShares()
+    {
+        string dir = Directory.CreateTempSubdirectory("osusync-test").FullName;
+        string a = Path.Combine(dir, "a"), copy = Path.Combine(dir, "copy"), linked = Path.Combine(dir, "linked");
+        var data = new byte[64 * 1024]; // big enough not to be stored inline
+        new Random(1).NextBytes(data);
+        File.WriteAllBytes(a, data);
+        File.WriteAllBytes(copy, data); // not File.Copy: on btrfs that reflinks
+        var kind = new OsuSync.Core.Linker().Link(a, linked);
+        Assert.False(OsuSync.Core.Linker.Shares(a, copy));
+        Assert.Equal(kind != OsuSync.Core.LinkKind.Copy, OsuSync.Core.Linker.Shares(a, linked));
+    }
+}

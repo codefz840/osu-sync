@@ -186,7 +186,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 foreach (var f in set.Files)
                 {
                     string path = Path.Combine(p.Songs, folder, f.Filename), blob = lz.FilePath(f.File.Hash);
-                    if (!File.Exists(path) || !File.Exists(blob) || Linker.SameFile(blob, path) || Linker.LinkCount(blob) >= Linker.MaxLinks) continue;
+                    if (!File.Exists(path) || !File.Exists(blob) || Linker.Shares(blob, path) || Linker.LinkCount(blob) >= Linker.MaxLinks) continue;
                     using (var fs = File.OpenRead(path))
                         if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fs)) != f.File.Hash) continue;
                     candidates.Add(new Dedupe.Candidate(path, blob, new FileInfo(path).Length));
