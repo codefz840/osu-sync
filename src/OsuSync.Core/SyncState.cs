@@ -30,6 +30,15 @@ public class SyncState
     /// <summary>Folders the tool trashed from Songs whose osu!.db entries are dropped the next time stable is closed.</summary>
     public HashSet<string> StaleOsuDbFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>lazer set → Songs folder name of the .osz handed to the running stable; claimed once stable has extracted it.</summary>
+    public Dictionary<Guid, string> FedToStable { get; set; } = new();
+
+    /// <summary>stable folder → its .osu md5s, handed to the running lazer as an .osz; claimed once lazer has them.</summary>
+    public Dictionary<string, List<string>> FedToLazer { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fed folders: the game made its own copy, so stable's files get swapped for links to lazer's once stable is closed.</summary>
+    public Dictionary<string, Guid> DedupePending { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Dictionary<string, CollectionState> Collections { get; set; } = new();
 
     /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>

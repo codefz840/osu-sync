@@ -11,14 +11,19 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
     /// <summary>Refuse to delete more than this share of what we synced in one run: a broken snapshot must not wipe stable.</summary>
     const double max_delete_share = 0.5;
 
-    /// <summary>Links lazer beatmap sets stable doesn't have into Songs; trashes tool-made folders whose lazer set is gone.</summary>
-    public void Beatmaps(IReadOnlyList<StableBeatmap> stableMaps)
+    /// <summary>
+    /// Puts lazer beatmap sets stable doesn't have into Songs: handed to a running stable as .osz when <paramref name="feedStable"/>
+    /// is given (shows up at once), linked otherwise. Trashes tool-made folders whose lazer set is gone.
+    /// </summary>
+    public void Beatmaps(IReadOnlyList<StableBeatmap> stableMaps, bool stableRunning, Func<string, bool>? feedStable = null)
     {
+        claimFedToStable(stableRunning);
         var ours = st.LazerSetsInStable.Values.Select(x => x.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var theirs = stableMaps.Where(m => !ours.Contains(m.Folder)).ToList(); // osu!.db also lists our folders once stable scanned them
         var md5s = theirs.Select(m => m.Md5).ToHashSet();
         var setIds = theirs.Where(m => m.SetId > 0).Select(m => m.SetId).ToHashSet();
         var fromStable = st.StableFoldersInLazer.Values.ToHashSet();
+        var fedToLazer = st.FedToLazer.Values.SelectMany(x => x).ToHashSet(); // claimed by stable→lazer once lazer has them
 
         var sets = lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending && !s.Protected).ToList();
         var live = sets.Select(s => s.ID).ToHashSet();
@@ -52,10 +57,11 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
         detectEditedOsuFiles(sets);
 
-        string staging = Path.Combine(p.StableDir, "osu-sync-staging");
+        var toAdd = new List<(BeatmapSetInfo Set, string Folder)>();
         foreach (var set in sets)
         {
             if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID) || st.KnownLazerSets.Contains(set.ID)) continue;
+            if (st.FedToStable.ContainsKey(set.ID) || set.Beatmaps.Any(b => fedToLazer.Contains(b.MD5Hash))) continue;
             if (set.Beatmaps.Any(b => md5s.Contains(b.MD5Hash)) || (set.OnlineID > 0 && setIds.Contains(set.OnlineID)))
             {
                 st.KnownLazerSets.Add(set.ID);
@@ -69,7 +75,18 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 rep.Add($"跳過（stable 已有同名資料夾）：{folder}");
                 continue;
             }
+            toAdd.Add((set, folder));
+        }
 
+        bool feed = stableRunning && feedStable != null && toAdd.Count <= GameFeeder.MaxPerPass;
+        int linkedWhileRunning = 0;
+        string staging = Path.Combine(p.StableDir, "osu-sync-staging");
+        foreach (var (set, folder) in toAdd)
+        {
+            if (feed && feedOne(set, folder, feedStable!)) continue;
+            feed = false; // stable didn't take it: link this and the rest
+
+            string dir = Path.Combine(p.Songs, folder);
             // Build outside Songs, then move in, so stable never sees a half-linked folder.
             string stage = Path.Combine(staging, folder);
             if (Directory.Exists(stage)) Directory.Delete(stage, true);
@@ -80,9 +97,78 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
             st.LazerSetsInStable[set.ID] = new SyncedSet(folder, linkedAt);
             rep.SetsLinked++;
+            if (stableRunning) linkedWhileRunning++;
         }
 
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
+        if (linkedWhileRunning > 0)
+            rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖組放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
+    }
+
+    string feedDir => Path.Combine(p.DataDir, "feed");
+
+    bool feedOne(BeatmapSetInfo set, string folder, Func<string, bool> feedStable)
+    {
+        // stable extracts an .osz into Songs/{file name}, so the name picks the folder.
+        string osz = Path.Combine(feedDir, folder + ".osz");
+        GameFeeder.WriteOsz(osz, set.Files.Select(f => (f.Filename, lz.FilePath(f.File.Hash))));
+        if (!feedStable(osz))
+        {
+            File.Delete(osz);
+            return false;
+        }
+        st.FedToStable[set.ID] = folder;
+        rep.SetsFed++;
+        rep.Add($"已送進執行中的 stable：{folder}");
+        return true;
+    }
+
+    /// <summary>A fed set becomes the tool's once stable has extracted it; if stable closed without doing so, it's linked as usual.</summary>
+    void claimFedToStable(bool stableRunning)
+    {
+        foreach (var (id, folder) in st.FedToStable.ToList())
+        {
+            string dir = Path.Combine(p.Songs, folder);
+            if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.osu").Any())
+            {
+                st.LazerSetsInStable[id] = new SyncedSet(folder, DateTime.UtcNow);
+                st.DedupePending[folder] = id;
+                st.FedToStable.Remove(id);
+            }
+            else if (!stableRunning)
+            {
+                st.FedToStable.Remove(id);
+                string osz = Path.Combine(feedDir, folder + ".osz");
+                if (File.Exists(osz)) File.Delete(osz);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Fed folders hold the game's own copies: swap each file whose content lazer stores for a link to lazer's file.
+    /// Stable must be closed (it may hold files open).
+    /// </summary>
+    public void DedupeFed()
+    {
+        foreach (var (folder, id) in st.DedupePending.ToList())
+        {
+            var set = lz.Realm.Find<BeatmapSetInfo>(id);
+            if (set != null)
+            {
+                var candidates = new List<Dedupe.Candidate>();
+                foreach (var f in set.Files)
+                {
+                    string path = Path.Combine(p.Songs, folder, f.Filename), blob = lz.FilePath(f.File.Hash);
+                    if (!File.Exists(path) || !File.Exists(blob) || Linker.SameFile(blob, path) || Linker.LinkCount(blob) >= Linker.MaxLinks) continue;
+                    using (var fs = File.OpenRead(path))
+                        if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fs)) != f.File.Hash) continue;
+                    candidates.Add(new Dedupe.Candidate(path, blob, new FileInfo(path).Length));
+                }
+                long saved = Dedupe.Swap(rep.Linker, candidates);
+                if (saved > 0) rep.Add($"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）");
+            }
+            st.DedupePending.Remove(folder);
+        }
     }
 
     /// <summary>

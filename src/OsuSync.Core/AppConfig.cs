@@ -13,7 +13,9 @@ public class AppConfig
     /// <summary>Set when the user saves the paths. Nothing syncs on guessed paths: a wrong guess would sync the wrong folders.</summary>
     public bool Confirmed { get; set; }
 
-    public static string DataDir => OperatingSystem.IsWindows()
+    /// <summary>OSU_SYNC_DATA overrides it (tests), so XDG_DATA_HOME stays the user's own for the games the tool launches.</summary>
+    public static string DataDir => Environment.GetEnvironmentVariable("OSU_SYNC_DATA") is { Length: > 0 } d ? d
+        : OperatingSystem.IsWindows()
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu-sync")
         : Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osu-sync");
 
@@ -56,12 +58,21 @@ public class AppConfig
         return dflt;
     }
 
+    /// <summary>The stable folder osu-winello (common Linux setup) launches, if it's installed.</summary>
+    public static string? WinelloStableDir
+    {
+        get
+        {
+            string f = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osuconfig", "osupath");
+            return File.Exists(f) ? File.ReadAllText(f).Trim() : null;
+        }
+    }
+
     static string guessStable(string lazerDir)
     {
         var candidates = new List<string>();
         // osu-winello (common Linux setup) records the stable folder it launches.
-        string winello = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osuconfig", "osupath");
-        if (File.Exists(winello)) candidates.Add(File.ReadAllText(winello).Trim());
+        if (WinelloStableDir is { } winello) candidates.Add(winello);
         if (Path.GetDirectoryName(lazerDir) is { } parent)
             candidates.AddRange(new[] { "osustable", "osu!", "osu" }.Select(n => Path.Combine(parent, n)));
         candidates.Add(OperatingSystem.IsWindows()

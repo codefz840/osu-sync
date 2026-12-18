@@ -46,8 +46,16 @@ public static class Dedupe
     /// <summary>Swaps each file for a link to lazer's identical copy. The link is made beside it first, then renamed over it, so a file never goes missing.</summary>
     public static long Apply(SyncPaths p, IEnumerable<Candidate> candidates)
     {
+        long saved = Swap(new Linker(), candidates);
+        var st = SyncState.Load(p.StatePath);
+        st.SavedBytes += saved;
+        st.Save(p.StatePath);
+        return saved;
+    }
+
+    public static long Swap(Linker linker, IEnumerable<Candidate> candidates)
+    {
         long saved = 0;
-        var linker = new Linker();
         foreach (var c in candidates)
         {
             string tmp = c.StablePath + ".osusync-tmp";
@@ -60,9 +68,6 @@ public static class Dedupe
             File.Move(tmp, c.StablePath, overwrite: true);
             saved += c.Size;
         }
-        var st = SyncState.Load(p.StatePath);
-        st.SavedBytes += saved;
-        st.Save(p.StatePath);
         return saved;
     }
 }

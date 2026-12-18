@@ -18,6 +18,7 @@ namespace OsuSync.Core;
 public class StableToLazerPlan
 {
     public readonly List<string> ImportFolders = new();
+    public readonly Dictionary<string, List<string>> FolderMd5s = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>New stable folders holding a newer version of a set lazer has: imported the way lazer's own "update" does.</summary>
     public readonly List<(string Folder, Guid LazerId)> UpdateSets = new();
@@ -34,12 +35,14 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
     /// <param name="stableScores">null while stable runs (its scores.db is stale then).</param>
     /// <param name="collections">merge result, only when both games are closed.</param>
+    /// <param name="lazerRunning">Folders handed to a running lazer are waited for; once it's closed, unclaimed ones are imported directly.</param>
     public StableToLazerPlan Plan(LazerSnapshot lz, IReadOnlyList<StableBeatmap> stableMaps, Dictionary<string, List<StableScore>>? stableScores,
-                                  CollectionResult? collections)
+                                  CollectionResult? collections, bool lazerRunning)
     {
         var plan = new StableToLazerPlan { Collections = collections };
         var lazerSets = lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending).ToList();
         var lazerMd5 = lazerSets.SelectMany(s => s.Beatmaps).Select(b => b.MD5Hash).ToHashSet();
+        var lazerSetByMd5 = lazerSets.SelectMany(s => s.Beatmaps.Select(b => (b.MD5Hash, s.ID))).GroupBy(x => x.MD5Hash).ToDictionary(g => g.Key, g => g.First().ID);
         var lazerBySetId = lazerSets.Where(s => s.OnlineID > 0).GroupBy(s => s.OnlineID).ToDictionary(g => g.Key, g => g.First());
         // On the first scan every folder is old: a same-ID pair is two versions the user already had. Later, a folder that
         // shows up with a set ID lazer has but different content was just downloaded in stable, i.e. an update.
@@ -70,6 +73,22 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             }
             if (md5s.Count == 0) continue;
 
+            if (st.FedToLazer.ContainsKey(folder))
+            {
+                if (md5s.All(lazerMd5.Contains))
+                {
+                    // lazer imported what we handed it: that set is the tool's, and stable's copy gets deduplicated.
+                    var id = lazerSetByMd5[md5s[0]];
+                    st.StableFoldersInLazer[folder] = id;
+                    st.KnownLazerSets.Add(id);
+                    st.DedupePending[folder] = id;
+                    st.FedToLazer.Remove(folder);
+                    continue;
+                }
+                if (lazerRunning) continue;
+                st.FedToLazer.Remove(folder); // lazer closed without importing it: import directly below
+            }
+
             // Same online set ID in lazer = another version of the same map: importing it makes lazer replace its own version.
             if (!firstScan && setId > 0 && lazerBySetId.TryGetValue(setId, out var older) && !md5s.All(lazerMd5.Contains))
                 plan.UpdateSets.Add((folder, older.ID));
@@ -78,6 +97,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             else
             {
                 plan.ImportFolders.Add(folder);
+                plan.FolderMd5s[folder] = md5s;
                 incomingMd5.UnionWith(md5s);
             }
         }
@@ -108,6 +128,33 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         }
 
         return plan;
+    }
+
+    /// <summary>
+    /// lazer is running: hand new stable folders to it as .osz so they show up at once (claimed by the next <see cref="Plan"/>).
+    /// Returns how many are left waiting for lazer to close (updates always wait: lazer's own update path keeps scores).
+    /// </summary>
+    public int FeedLazer(StableToLazerPlan plan, Func<string, bool>? feedLazer)
+    {
+        int fed = 0;
+        if (feedLazer != null && plan.ImportFolders.Count <= GameFeeder.MaxPerPass)
+        {
+            foreach (string folder in plan.ImportFolders)
+            {
+                string dir = Path.Combine(p.Songs, folder);
+                string osz = Path.Combine(p.DataDir, "feed", folder + ".osz");
+                GameFeeder.WriteOsz(osz, Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Select(f => (Path.GetRelativePath(dir, f), f)));
+                if (!feedLazer(osz))
+                {
+                    File.Delete(osz);
+                    break;
+                }
+                st.FedToLazer[folder] = plan.FolderMd5s[folder];
+                rep.Add($"已送進執行中的 lazer：{folder}");
+                fed++;
+            }
+        }
+        return plan.ImportFolders.Count - fed + plan.UpdateSets.Count;
     }
 
     /// <summary>Applies a plan to the live realm. lazer must be closed.</summary>

@@ -79,6 +79,10 @@ public sealed class SyncService : IDisposable
             lastSynced = signature(p); // our own writes shouldn't trigger another pass
             lastSeen = lastSynced;
             Synced?.Invoke(rep);
+            // One notification per new situation, not one per pass while it lasts.
+            string notice = string.Join("\n", rep.Notices);
+            if (notice.Length > 0 && notice != lastNotice) Notifier.Show(notice);
+            lastNotice = notice;
             StatusChanged?.Invoke(status(games, rep));
         }
         catch (SchemaMismatchException e)
@@ -99,6 +103,8 @@ public sealed class SyncService : IDisposable
             GC.Collect();
         }
     }
+
+    string lastNotice = "";
 
     static string status((bool Lazer, bool Stable) g, SyncReport rep) =>
         $"已同步 {DateTime.Now:HH:mm:ss}"

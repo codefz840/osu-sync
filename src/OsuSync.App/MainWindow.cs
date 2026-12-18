@@ -59,7 +59,7 @@ public class MainWindow : Window
 
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
     {
-        summary.Text = $"lazer → stable：新增 {r.SetsLinked} 個圖組、移除 {r.SetsRemoved}、分數 +{r.ScoresAdded} / -{r.ScoresRemoved}（stable 不支援的 mod 略過 {r.ScoresSkippedMods} 筆）\n" +
+        summary.Text = $"lazer → stable：新增 {r.SetsLinked + r.SetsFed} 個圖組、移除 {r.SetsRemoved}、分數 +{r.ScoresAdded} / -{r.ScoresRemoved}（stable 不支援的 mod 略過 {r.ScoresSkippedMods} 筆）\n" +
                        $"stable → lazer：匯入 {r.SetsImported} 個圖組、刪除 {r.SetsDeletedInLazer}、分數 +{r.ScoresImported}　收藏夾{(r.CollectionsChanged ? "已合併" : "無變更")}\n" +
                        $"連結省下的空間累計：{gb(r.TotalSavedBytes)}";
         foreach (string l in r.Log) log.Insert(0, l);

@@ -2,7 +2,7 @@ namespace OsuSync.Core;
 
 public class SyncReport
 {
-    public int SetsLinked, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
+    public int SetsLinked, SetsFed, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
     public int SetsImported, SetsDeletedInLazer, ScoresImported;
     public bool CollectionsChanged;
 
@@ -13,6 +13,15 @@ public class SyncReport
     public Linker Linker = new();
 
     public void Add(string line) => Log.Add($"{DateTime.Now:HH:mm:ss} {line}");
+
+    /// <summary>Things the user has to act on; also shown as a desktop notification.</summary>
+    public readonly List<string> Notices = new();
+
+    public void Notice(string line)
+    {
+        Notices.Add(line);
+        Add(line);
+    }
 }
 
 public record SyncPaths(string LazerDir, string StableDir, string DataDir)
