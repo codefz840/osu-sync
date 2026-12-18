@@ -18,14 +18,9 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
     public void Beatmaps(IReadOnlyList<StableBeatmap> stableMaps, bool stableRunning, Func<string, bool>? feedStable = null)
     {
         claimFedToStable(stableRunning);
-        var ours = st.LazerSetsInStable.Values.Select(x => x.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var theirs = stableMaps.Where(m => !ours.Contains(m.Folder)).ToList(); // osu!.db also lists our folders once stable scanned them
-        var md5s = theirs.Select(m => m.Md5).ToHashSet();
-        var setIds = theirs.Where(m => m.SetId > 0).Select(m => m.SetId).ToHashSet();
-        var fromStable = st.StableFoldersInLazer.Values.ToHashSet();
-        var fedToLazer = st.FedToLazer.Values.SelectMany(x => x).ToHashSet(); // claimed by stable→lazer once lazer has them
-
-        var sets = lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending && !s.Protected).ToList();
+        var own = stableOwn(stableMaps);
+        var md5s = own.Md5s;
+        var sets = liveSets();
         var live = sets.Select(s => s.ID).ToHashSet();
 
         // Deletions first, so an updated map (new set ID, same folder name) can take the old folder's place.
@@ -57,32 +52,14 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
         detectEditedOsuFiles(sets);
 
-        var toAdd = new List<(BeatmapSetInfo Set, string Folder)>();
-        foreach (var set in sets)
-        {
-            if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID) || st.KnownLazerSets.Contains(set.ID)) continue;
-            if (st.FedToStable.ContainsKey(set.ID) || set.Beatmaps.Any(b => fedToLazer.Contains(b.MD5Hash))) continue;
-            if (set.Beatmaps.Any(b => md5s.Contains(b.MD5Hash)) || (set.OnlineID > 0 && setIds.Contains(set.OnlineID)))
-            {
-                st.KnownLazerSets.Add(set.ID);
-                continue;
-            }
-
-            string folder = FolderName(set);
-            string dir = Path.Combine(p.Songs, folder);
-            if (Directory.Exists(dir))
-            {
-                rep.Add($"跳過（stable 已有同名資料夾）：{folder}");
-                continue;
-            }
-            toAdd.Add((set, folder));
-        }
-
+        var toAdd = pendingAdds(own, sets);
         bool feed = stableRunning && feedStable != null && toAdd.Count <= GameFeeder.MaxPerPass;
         int linkedWhileRunning = 0;
         string staging = Path.Combine(p.StableDir, "osu-sync-staging");
+        int done = 0;
         foreach (var (set, folder) in toAdd)
         {
+            rep.Progress?.Invoke("lazer → stable 新增圖譜", done++, toAdd.Count);
             if (feed && feedOne(set, folder, feedStable!)) continue;
             feed = false; // stable didn't take it: link this and the rest
 
@@ -104,6 +81,46 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
         if (linkedWhileRunning > 0)
             rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
+    }
+
+    /// <summary>How many lazer sets the next pass would add to stable. Reads only (marks state the caller doesn't save).</summary>
+    public int CountPendingAdds(IReadOnlyList<StableBeatmap> stableMaps) => pendingAdds(stableOwn(stableMaps), liveSets()).Count;
+
+    List<BeatmapSetInfo> liveSets() => lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending && !s.Protected).ToList();
+
+    /// <summary>md5s and online set IDs of maps stable has itself (not the folders this tool put there).</summary>
+    (HashSet<string> Md5s, HashSet<int> SetIds) stableOwn(IReadOnlyList<StableBeatmap> stableMaps)
+    {
+        var ours = st.LazerSetsInStable.Values.Select(x => x.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var theirs = stableMaps.Where(m => !ours.Contains(m.Folder)).ToList(); // osu!.db also lists our folders once stable scanned them
+        return (theirs.Select(m => m.Md5).ToHashSet(), theirs.Where(m => m.SetId > 0).Select(m => m.SetId).ToHashSet());
+    }
+
+    /// <summary>lazer sets stable lacks, with the folder each gets; sets stable already has are marked known.</summary>
+    List<(BeatmapSetInfo Set, string Folder)> pendingAdds((HashSet<string> Md5s, HashSet<int> SetIds) own, List<BeatmapSetInfo> sets)
+    {
+        var fromStable = st.StableFoldersInLazer.Values.ToHashSet();
+        var fedToLazer = st.FedToLazer.Values.SelectMany(x => x).ToHashSet(); // claimed by stable→lazer once lazer has them
+        var toAdd = new List<(BeatmapSetInfo Set, string Folder)>();
+        foreach (var set in sets)
+        {
+            if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID) || st.KnownLazerSets.Contains(set.ID)) continue;
+            if (st.FedToStable.ContainsKey(set.ID) || set.Beatmaps.Any(b => fedToLazer.Contains(b.MD5Hash))) continue;
+            if (set.Beatmaps.Any(b => own.Md5s.Contains(b.MD5Hash)) || (set.OnlineID > 0 && own.SetIds.Contains(set.OnlineID)))
+            {
+                st.KnownLazerSets.Add(set.ID);
+                continue;
+            }
+
+            string folder = FolderName(set);
+            if (Directory.Exists(Path.Combine(p.Songs, folder)))
+            {
+                rep.Add($"跳過（stable 已有同名資料夾）：{folder}");
+                continue;
+            }
+            toAdd.Add((set, folder));
+        }
+        return toAdd;
     }
 
     string feedDir => Path.Combine(p.DataDir, "feed");

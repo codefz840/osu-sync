@@ -8,6 +8,8 @@ public class SyncReport
 
     /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
     public int PendingForLazer;
+    /// <summary>(what, done, total) as beatmap sets are added, for whoever shows progress.</summary>
+    public Action<string, int, int>? Progress;
     public long TotalSavedBytes;
     /// <summary>Technical detail, kept only in debug.log.</summary>
     public readonly List<string> Log = new();

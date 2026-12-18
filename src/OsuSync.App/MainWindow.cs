@@ -16,6 +16,10 @@ public class MainWindow : Window
     readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 16 };
     readonly TextBlock games = new();
     readonly TextBlock summary = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    readonly Button syncNow = new() { Content = "立即同步" };
+    readonly TextBlock firstText = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    readonly Button firstGo = new();
+    Border firstPanel = null!;
     readonly ObservableCollection<string> log = new();
     readonly ObservableCollection<TrashItem> trash = new();
     TabControl tabs = null!;
@@ -47,13 +51,16 @@ public class MainWindow : Window
         if (!config.Confirmed) tabs.SelectedIndex = 1; // first use: confirm the two folders before anything syncs
         service.StatusChanged += onStatus;
         service.Synced += onSynced;
+        service.FirstSyncChanged += onFirstSync;
         Closed += (_, _) =>
         {
             service.StatusChanged -= onStatus;
             service.Synced -= onSynced;
+            service.FirstSyncChanged -= onFirstSync;
         };
         foreach (var (at, text) in ActivityLog.Recent(config.Paths.DataDir, 300)) log.Add($"{at:MM/dd HH:mm}　{text}");
         status.Text = service.Status ?? (config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾");
+        updateFirstSync();
         DispatcherTimer.Run(() =>
         {
             var g = service.Games;
@@ -61,11 +68,32 @@ public class MainWindow : Window
             games.Text = $"lazer：{(g.Lazer ? "執行中" : "未執行")}　stable：{(g.Stable ? "執行中" : "未執行")}"
                          + (g.Lazer || g.Stable ? "　（分數和收藏夾會在遊戲關閉後同步）" : "");
             updateRestore();
+            updateFirstSync();
             return true;
         }, TimeSpan.FromSeconds(1));
     }
 
     void onStatus(string s) => Dispatcher.UIThread.Post(() => status.Text = s);
+
+    void onFirstSync() => Dispatcher.UIThread.Post(updateFirstSync);
+
+    /// <summary>The first sync of a folder pair waits here: the counts, and a start button that needs both games closed.</summary>
+    void updateFirstSync()
+    {
+        var f = service.FirstSync;
+        firstPanel.IsVisible = f != null;
+        syncNow.IsVisible = f == null; // it wouldn't start this sync
+        if (f is not { } c) return;
+        bool running = service.Games.Lazer || service.Games.Stable;
+        firstText.Text = "第一次同步會做這些事：\n" +
+                         $"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n" +
+                         $"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n" +
+                         "・分數和收藏夾兩邊合併\n" +
+                         (c.ToStable + c.ToLazer >= SyncService.LargeSync ? "數量較多，可能需要一段時間。" : "") +
+                         "同步完成前請不要開啟 osu!lazer 和 osu!stable，以確保資料完整。";
+        firstGo.IsEnabled = !running;
+        firstGo.Content = running ? "請先關閉 osu!lazer 和 osu!stable" : "開始同步";
+    }
 
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
     {
@@ -80,12 +108,20 @@ public class MainWindow : Window
 
     Control statusTab()
     {
-        var syncNow = new Button { Content = "立即同步" };
         syncNow.Click += (_, _) => service.RequestSync();
+        firstGo.Click += (_, _) => service.ConfirmFirstSync();
+        firstPanel = new Border
+        {
+            IsVisible = false,
+            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(4),
+            Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(0x30, 0x40, 0x90, 0xff)),
+            Child = new StackPanel { Spacing = 8, Children = { firstText, firstGo } },
+        };
         return dock(new StackPanel
         {
             Spacing = 8,
-            Children = { status, games, summary, syncNow, spaceOffer(), new TextBlock { Text = $"同步紀錄（保留 {ActivityLog.KeepDays} 天）", FontWeight = Avalonia.Media.FontWeight.Bold } }
+            Children = { status, games, summary, firstPanel, syncNow, spaceOffer(), new TextBlock { Text = $"同步紀錄（保留 {ActivityLog.KeepDays} 天）", FontWeight = Avalonia.Media.FontWeight.Bold } }
         }, new ListBox
         {
             ItemsSource = log,
@@ -107,7 +143,7 @@ public class MainWindow : Window
             FontWeight = Avalonia.Media.FontWeight.Bold,
             Text = "第一次使用：請確認下面兩個資料夾是你正在使用的 osu!lazer 和 osu!stable。工具已自動找到，不對的話按「瀏覽…」修改。",
         };
-        var save = new Button { Content = config.Confirmed ? "儲存" : "確認並開始同步" };
+        var save = new Button { Content = config.Confirmed ? "儲存" : "確認" };
 
         // Checked as the user types, so a wrong folder is explained next to it before anything is saved.
         void validate()
@@ -145,7 +181,7 @@ public class MainWindow : Window
             save.Content = "儲存";
             msg.Text = "已儲存";
             service.RequestSync();
-            if (first) tabs.SelectedIndex = 0; // show the first sync happening
+            if (first) tabs.SelectedIndex = 0; // where the first sync's counts come up for confirmation
         };
 
         var autostart = new CheckBox { Content = "登入時自動啟動（縮小到系統匣）", IsChecked = safe(() => Autostart.Enabled) };

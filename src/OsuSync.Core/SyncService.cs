@@ -8,6 +8,8 @@ namespace OsuSync.Core;
 public sealed class SyncService : IDisposable
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(3), Debounce = TimeSpan.FromSeconds(10);
+    /// <summary>Beatmap sets added in one pass from which the user is asked to keep the games closed until it ends.</summary>
+    public const int LargeSync = 100;
 
     public event Action<SyncReport>? Synced;
     public event Action<string>? StatusChanged;
@@ -80,14 +82,32 @@ public sealed class SyncService : IDisposable
             lastChange = DateTime.UtcNow;
         }
 
+        if (awaitingFirstSync(p, sig)) return;
+
         bool settled = sig != lastSynced && DateTime.UtcNow - lastChange >= Debounce;
         if (!(requested || gameClosed || settled)) return;
 
         requested = false;
         report("同步中…");
+        bool firstRun = !File.Exists(p.StatePath), warned = false;
+        DateTime shown = default;
+        void progress(string what, int done, int total)
+        {
+            bool large = total >= LargeSync;
+            if (large && !warned)
+            {
+                warned = true;
+                // The first sync's confirmation already said this.
+                if (!firstRun) Notifier.Show($"正在同步大量圖譜（{total:N0} 個）。完成前請先不要開啟 osu!lazer 和 osu!stable，以確保資料完整。");
+            }
+            if (DateTime.UtcNow - shown < TimeSpan.FromSeconds(1) && done + 1 < total) return; // the tray tooltip goes over D-Bus
+            shown = DateTime.UtcNow;
+            report($"同步中：{what} {done + 1:N0} / {total:N0}" + (large ? "（完成前請先不要開啟 osu）" : ""));
+        }
         try
         {
-            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable);
+            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress);
+            if (warned) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。");
             lastSynced = signature(p); // our own writes shouldn't trigger another pass
             lastSeen = lastSynced;
             // One notification (and one activity line) per new situation, not one per pass while it lasts.
@@ -101,17 +121,7 @@ public sealed class SyncService : IDisposable
             Stopped = false;
             report(status(rep));
         }
-        catch (SchemaMismatchException e)
-        {
-            lastSynced = sig; // don't retry until something changes
-            stop(e.Message);
-        }
-        catch (Exception e)
-        {
-            lastSynced = sig;
-            stop($"同步失敗，已暫停：{e.Message}（詳細內容在 error.log，遊戲資料下次有變動時會自動重試）");
-            File.AppendAllText(Path.Combine(p.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
-        }
+        catch (Exception e) { failed(e, sig); }
         finally
         {
             // A pass loads a lot (realm, beatmaps); give it back while idling in the tray.
@@ -121,6 +131,55 @@ public sealed class SyncService : IDisposable
     }
 
     string lastNotice = "", lastError = "";
+
+    void failed(Exception e, string sig)
+    {
+        lastSynced = sig; // don't retry until something changes
+        if (e is SchemaMismatchException)
+        {
+            stop(e.Message);
+            return;
+        }
+        stop($"同步失敗，已暫停：{e.Message}（詳細內容在 error.log，遊戲資料下次有變動時會自動重試）");
+        File.AppendAllText(Path.Combine(AppConfig.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
+    }
+
+    /// <summary>Beatmap sets the first sync of a folder pair would add each way; that pass waits for <see cref="ConfirmFirstSync"/>.</summary>
+    public (string PairId, int ToStable, int ToLazer)? FirstSync { get; private set; }
+    public event Action? FirstSyncChanged;
+    string? confirmedPair, countedAt;
+
+    bool awaitingFirstSync(SyncPaths p, string sig)
+    {
+        if (confirmedPair == p.PairId || File.Exists(p.StatePath)) return false;
+        if (FirstSync?.PairId == p.PairId || countedAt == p.PairId + sig) return true; // counted, or the count failed and nothing changed since
+        countedAt = p.PairId + sig;
+        report("正在計算第一次同步的數量…");
+        try
+        {
+            var (toStable, toLazer) = new SyncEngine(p).Preview();
+            if (toStable + toLazer == 0)
+            {
+                confirmedPair = p.PairId; // nothing big to confirm: just sync
+                return false;
+            }
+            FirstSync = (p.PairId, toStable, toLazer);
+            lastError = "";
+            Stopped = false;
+            report("第一次同步：請在「狀態」頁確認數量後開始");
+            FirstSyncChanged?.Invoke();
+        }
+        catch (Exception e) { failed(e, sig); }
+        return true;
+    }
+
+    public void ConfirmFirstSync()
+    {
+        confirmedPair = FirstSync?.PairId;
+        FirstSync = null;
+        FirstSyncChanged?.Invoke();
+        RequestSync();
+    }
 
     /// <summary>Shows a stop in the status, and notifies (and logs) only when it is a different one from the last.</summary>
     void stop(string msg)

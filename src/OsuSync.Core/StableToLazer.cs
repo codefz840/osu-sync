@@ -181,8 +181,10 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         var importer = new BeatmapImporter(storage, realm);
         var existing = realm.Run(r => r.All<BeatmapSetInfo>().AsEnumerable().Select(x => x.ID).ToHashSet());
+        int done = 0, total = plan.ImportFolders.Count + plan.UpdateSets.Count;
         foreach (string folder in plan.ImportFolders)
         {
+            rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
             var live = importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
             if (live == null)
             {
@@ -205,6 +207,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         foreach (var (folder, id) in plan.UpdateSets)
         {
+            rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
             var original = realm.Run(r =>
             {
                 var set = r.Find<BeatmapSetInfo>(id);

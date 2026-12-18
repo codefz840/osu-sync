@@ -6,9 +6,21 @@ namespace OsuSync.Core;
 /// <summary>One full sync pass. Each game's databases are only written while that game is closed.</summary>
 public class SyncEngine(SyncPaths p)
 {
-    public SyncReport Run(bool lazerRunning, bool stableRunning)
+    /// <summary>Beatmap sets a first pass would add each way, without changing anything (state is not saved).</summary>
+    public (int ToStable, int ToLazer) Preview()
     {
+        var st = SyncState.Load(p.StatePath);
         var rep = new SyncReport();
+        using var lz = LazerSnapshot.Open(p.LazerDir, p.DataDir);
+        var (_, stableMaps) = File.Exists(p.OsuDb) ? OsuDb.Read(p.OsuDb) : (0, new List<StableBeatmap>());
+        int toStable = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep).CountPendingAdds(stableMaps);
+        var plan = new StableToLazer(p, st, rep).Plan(lz, stableMaps, null, null, false);
+        return (toStable, plan.ImportFolders.Count + plan.UpdateSets.Count);
+    }
+
+    public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null)
+    {
+        var rep = new SyncReport { Progress = progress };
         var st = SyncState.Load(p.StatePath);
         var stableTrash = new Trash(p.StableDir);
         var lazerTrash = new Trash(p.LazerDir);
