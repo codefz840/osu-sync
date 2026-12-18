@@ -40,6 +40,7 @@ public class MainWindow : Window
             }
         };
 
+        if (!config.Confirmed) tabs.SelectedIndex = 1; // first use: confirm the two folders before anything syncs
         service.StatusChanged += onStatus;
         service.Synced += onSynced;
         Closed += (_, _) =>
@@ -48,7 +49,7 @@ public class MainWindow : Window
             service.Synced -= onSynced;
         };
         foreach (var (at, text) in ActivityLog.Recent(config.Paths.DataDir, 300)) log.Add($"{at:MM/dd HH:mm}　{text}");
-        status.Text = config.Ready ? "等待同步…" : "請先到「設定」確認 lazer 與 stable 資料夾，按「儲存」後開始同步";
+        status.Text = config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾";
         DispatcherTimer.Run(() =>
         {
             var g = service.Games;
@@ -92,16 +93,55 @@ public class MainWindow : Window
     {
         var lazer = new TextBox { Text = config.LazerDir };
         var stable = new TextBox { Text = config.StableDir };
+        var lazerErr = errorText();
+        var stableErr = errorText();
         var msg = new TextBlock();
-        var save = new Button { Content = "儲存" };
+        var welcome = new TextBlock
+        {
+            IsVisible = !config.Confirmed,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+            FontWeight = Avalonia.Media.FontWeight.Bold,
+            Text = "第一次使用：請確認下面兩個資料夾是你正在使用的 osu!lazer 和 osu!stable。工具已自動找到，不對的話按「瀏覽…」修改。",
+        };
+        var save = new Button { Content = config.Confirmed ? "儲存" : "確認並開始同步" };
+
+        // Checked as the user types, so a wrong folder is explained next to it before anything is saved.
+        void validate()
+        {
+            bool lazerOk = File.Exists(Path.Combine(lazer.Text ?? "", "client.realm"));
+            bool stableOk = File.Exists(Path.Combine(stable.Text ?? "", "osu!.db"));
+            lazerErr.Text = lazerOk ? "" : "這個資料夾裡找不到 osu!lazer 的資料";
+            stableErr.Text = stableOk ? "" : "這個資料夾裡找不到 osu!stable 的資料";
+            lazerErr.IsVisible = !lazerOk;
+            stableErr.IsVisible = !stableOk;
+            save.IsEnabled = lazerOk && stableOk;
+        }
+        lazer.TextChanged += (_, _) => validate();
+        stable.TextChanged += (_, _) => validate();
+        validate();
+
+        var rescan = new Button { Content = "重新掃描可釋放的空間", IsVisible = config.Confirmed }; // nothing to scan against before the first sync
+        rescan.Click += (_, _) =>
+        {
+            if (!scanning) offerScan();
+            spacePanel.IsVisible = true;
+            tabs.SelectedIndex = 0;
+        };
+
         save.Click += (_, _) =>
         {
+            bool first = !config.Confirmed;
             config.LazerDir = lazer.Text ?? "";
             config.StableDir = stable.Text ?? "";
             config.Confirmed = config.IsValid;
             config.Save();
-            msg.Text = config.IsValid ? "已儲存" : "找不到 client.realm 或 osu!.db，請確認路徑";
-            if (config.IsValid) service.RequestSync();
+            if (!config.IsValid) return;
+            welcome.IsVisible = false;
+            rescan.IsVisible = true;
+            save.Content = "儲存";
+            msg.Text = "已儲存";
+            service.RequestSync();
+            if (first) tabs.SelectedIndex = 0; // show the first sync happening
         };
 
         var autostart = new CheckBox { Content = "登入時自動啟動（縮小到系統匣）", IsChecked = safe(() => Autostart.Enabled) };
@@ -111,26 +151,21 @@ public class MainWindow : Window
             catch (Exception e) { msg.Text = $"無法變更自動啟動：{e.Message}"; }
         };
 
-        var rescan = new Button { Content = "重新掃描可釋放的空間" };
-        rescan.Click += (_, _) =>
-        {
-            if (!scanning) offerScan();
-            spacePanel.IsVisible = true;
-            tabs.SelectedIndex = 0;
-        };
-
         return new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                new TextBlock { Text = "lazer 資料夾（含 client.realm）" }, pathRow(lazer),
-                new TextBlock { Text = "stable 資料夾（含 osu!.db）" }, pathRow(stable),
+                welcome,
+                new TextBlock { Text = "osu!lazer 資料夾" }, pathRow(lazer), lazerErr,
+                new TextBlock { Text = "osu!stable 資料夾" }, pathRow(stable), stableErr,
                 save, msg, autostart, rescan,
                 new TextBlock { Text = $"資料與紀錄：{AppConfig.DataDir}", Opacity = 0.6 },
             }
         };
     }
+
+    static TextBlock errorText() => new() { Foreground = Avalonia.Media.Brushes.IndianRed, IsVisible = false };
 
     Control pathRow(TextBox box)
     {

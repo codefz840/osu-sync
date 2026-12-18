@@ -52,7 +52,7 @@ public sealed class SyncService : IDisposable
         var cfg = config();
         if (!cfg.Ready)
         {
-            StatusChanged?.Invoke(cfg.IsValid ? "請到「設定」確認 lazer 與 stable 資料夾後按「儲存」，之後才會開始同步" : "路徑設定無效，請在設定中指定 lazer 與 stable 資料夾");
+            StatusChanged?.Invoke(cfg.IsValid ? "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾" : "找不到 osu!lazer 或 osu!stable 的資料，請在「設定」重新指定資料夾");
             return;
         }
 
