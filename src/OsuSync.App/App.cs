@@ -19,7 +19,12 @@ public class App : Application
     MainWindow? window;
     readonly CancellationTokenSource quit = new();
 
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark; // the look is dark-only, like lazer
+        Styles.Add(new FluentTheme());
+        Look.Apply(Resources);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -99,7 +104,7 @@ public class App : Application
     }
 
     /// <summary>A plain two-ring glyph, drawn at runtime so the app ships no image assets; <paramref name="alert"/> adds a red "!" badge.</summary>
-    static Bitmap drawIcon(bool alert)
+    internal static Bitmap drawIcon(bool alert)
     {
         var bmp = new RenderTargetBitmap(new PixelSize(64, 64));
         using (var ctx = bmp.CreateDrawingContext())

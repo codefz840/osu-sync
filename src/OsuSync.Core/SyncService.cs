@@ -15,6 +15,8 @@ public sealed class SyncService : IDisposable
     public event Action<string>? StatusChanged;
     /// <summary>True while syncing is stopped by an error; set before StatusChanged fires.</summary>
     public bool Stopped { get; private set; }
+    /// <summary>Sets added so far in the running pass, for a progress bar; null when not adding sets.</summary>
+    public (int Done, int Total)? Progress { get; private set; }
     /// <summary>The last status reported, for a window opened after it was sent.</summary>
     public string? Status { get; private set; }
 
@@ -102,11 +104,13 @@ public sealed class SyncService : IDisposable
             }
             if (DateTime.UtcNow - shown < TimeSpan.FromSeconds(1) && done + 1 < total) return; // the tray tooltip goes over D-Bus
             shown = DateTime.UtcNow;
+            Progress = (done + 1, total);
             report($"同步中：{what} {done + 1:N0} / {total:N0}" + (large ? "（完成前請先不要開啟 osu）" : ""));
         }
         try
         {
             var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress);
+            Progress = null;
             if (warned && !rep.Interrupted) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。"); // an interrupted pass has its own notice
             // Our own writes shouldn't trigger another pass, but an interrupted one must get one even if the game closed before we saw it open.
             lastSynced = rep.Interrupted ? "" : signature(p);
@@ -135,6 +139,7 @@ public sealed class SyncService : IDisposable
 
     void failed(Exception e, string sig)
     {
+        Progress = null;
         lastSynced = sig; // don't retry until something changes
         if (e is SchemaMismatchException)
         {
@@ -167,7 +172,7 @@ public sealed class SyncService : IDisposable
             FirstSync = f;
             lastError = "";
             Stopped = false;
-            report("第一次同步：請在「狀態」頁確認數量後開始");
+            report("等待你確認第一次同步");
             FirstSyncChanged?.Invoke();
         }
         catch (Exception e) { failed(e, sig); }

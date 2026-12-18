@@ -28,10 +28,13 @@ public class AppConfig
     static string home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static string path => Path.Combine(DataDir, "config.json");
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public SyncPaths Paths => new(LazerDir, StableDir, DataDir);
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => File.Exists(Path.Combine(LazerDir, "client.realm")) && File.Exists(Path.Combine(StableDir, "osu!.db"));
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool Ready => Confirmed && IsValid;
 
     public static AppConfig Load()
