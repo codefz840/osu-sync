@@ -87,6 +87,33 @@ public record SyncPaths(string LazerDir, string StableDir, string DataDir)
     public string OsuDb => Path.Combine(StableDir, "osu!.db");
     public string ScoresDb => Path.Combine(StableDir, "scores.db");
     public string CollectionDb => Path.Combine(StableDir, "collection.db");
-    public string StatePath => Path.Combine(DataDir, "state.json");
+    /// <summary>
+    /// One state per lazer + stable pair: what the tool did to one pair must never be applied to another (e.g. after the user
+    /// points it at a different stable install, folder names would match the wrong maps).
+    /// </summary>
+    public string StatePath
+    {
+        get
+        {
+            string path = Path.Combine(DataDir, $"state-{PairId}.json");
+            string legacy = Path.Combine(DataDir, "state.json"); // before per-pair states: it belongs to the pair configured at upgrade
+            if (!File.Exists(path) && File.Exists(legacy)) File.Move(legacy, path);
+            return path;
+        }
+    }
+
+    public string PairId
+    {
+        get
+        {
+            static string norm(string d)
+            {
+                string f = Path.GetFullPath(d).TrimEnd('/', '\\');
+                return OperatingSystem.IsWindows() ? f.ToLowerInvariant() : f; // Windows paths are case-insensitive
+            }
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{norm(LazerDir)}|{norm(StableDir)}"));
+            return Convert.ToHexStringLower(hash)[..12];
+        }
+    }
     public string Realm => Path.Combine(LazerDir, "client.realm");
 }

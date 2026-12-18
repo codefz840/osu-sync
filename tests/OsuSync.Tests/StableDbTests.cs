@@ -162,3 +162,22 @@ public class ActivityTests
         Assert.Contains("debug detail", File.ReadAllText(Path.Combine(dir, "debug.log")));
     }
 }
+
+public class StatePathTests
+{
+    [Fact]
+    public void EachPathPairHasItsOwnStateAndTheOldFileMovesToTheCurrentPair()
+    {
+        string data = Directory.CreateTempSubdirectory("osusync-test").FullName;
+        File.WriteAllText(Path.Combine(data, "state.json"), "{}");
+        var a = new OsuSync.Core.SyncPaths("/games/lazer", "/games/stable", data);
+        var aSlash = new OsuSync.Core.SyncPaths("/games/lazer/", "/games/stable/", data);
+        var b = new OsuSync.Core.SyncPaths("/games/lazer", "/other/stable", data);
+
+        Assert.Equal(a.StatePath, aSlash.StatePath);
+        Assert.True(File.Exists(a.StatePath));
+        Assert.False(File.Exists(Path.Combine(data, "state.json")));
+        Assert.NotEqual(a.StatePath, b.StatePath);
+        Assert.False(File.Exists(b.StatePath));
+    }
+}
