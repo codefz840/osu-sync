@@ -208,7 +208,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             var original = realm.Run(r =>
             {
                 var set = r.Find<BeatmapSetInfo>(id);
-                if (set != null) keepCopy(set, folder, lazerTrash);
+                if (set != null) keepCopy(set, $"{folder}（舊版本）", lazerTrash); // labelled: restoring it brings the old version back over the new one
                 return set?.Detach();
             });
             if (original == null) continue;

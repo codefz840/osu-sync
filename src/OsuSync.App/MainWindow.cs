@@ -55,6 +55,7 @@ public class MainWindow : Window
             // The running-game line doubles as the reason some things wait, and updates live rather than per pass.
             games.Text = $"lazer：{(g.Lazer ? "執行中" : "未執行")}　stable：{(g.Stable ? "執行中" : "未執行")}"
                          + (g.Lazer || g.Stable ? "　（分數和收藏夾會在遊戲關閉後同步）" : "");
+            updateRestore();
             return true;
         }, TimeSpan.FromSeconds(1));
     }
@@ -67,7 +68,8 @@ public class MainWindow : Window
                        $"連結省下的空間：{gb(r.TotalSavedBytes)}";
         string now = DateTime.Now.ToString("MM/dd HH:mm");
         foreach (string e in r.Events) log.Insert(0, $"{now}　{e}");
-        if (!config.SpaceScanDone && !scanning) spacePanel.IsVisible = true; // offered once the first sync is through
+        if (!config.SpaceScanDone && !scanning) spacePanel.IsVisible = true;
+        reloadTrash(); // offered once the first sync is through
         while (log.Count > 300) log.RemoveAt(log.Count - 1);
     });
 
@@ -223,53 +225,77 @@ public class MainWindow : Window
         }
     }
 
+    Button restore = null!;
+    ListBox trashList = null!;
+    readonly TextBlock trashMsg = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+
     Control trashTab()
     {
-        var list = new ListBox { ItemsSource = trash, ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<TrashItem>((i, _) =>
-            new TextBlock { Text = $"[{i.Batch}] {(i.InLazer ? "lazer" : "stable")}：{i.Name}" }) };
-        var msg = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var refresh = new Button { Content = "重新整理" };
-        refresh.Click += (_, _) => reloadTrash(msg);
-        var restore = new Button { Content = "還原選取項目" };
+        trashList = new ListBox { ItemsSource = trash, ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<TrashItem>((i, _) =>
+            new TextBlock { Text = trashLine(i), TextWrapping = Avalonia.Media.TextWrapping.Wrap }) };
+        restore = new Button { IsEnabled = false, Content = "還原" };
+        trashList.SelectionChanged += (_, _) => updateRestore();
         restore.Click += async (_, _) =>
         {
-            if (list.SelectedItem is not TrashItem item) return;
-            if (item.InLazer && service.Games.Lazer)
-            {
-                msg.Text = "還原到 lazer 需要先關閉 lazer";
-                return;
-            }
+            if (trashList.SelectedItem is not TrashItem item) return;
+            restore.IsEnabled = false;
             string? error = null;
             bool ran = await Task.Run(() => service.TryRunExclusive(() =>
             {
                 try { TrashRestore.Restore(config.Paths, item); }
                 catch (Exception e) { error = e.Message; }
             }));
-            msg.Text = !ran ? "同步進行中，請稍後再試" : error ?? $"已還原「{item.Name}」，下次同步會再補到另一邊";
-            reloadTrash(null);
+            trashMsg.Text = !ran ? "正在同步，請稍後再按一次" : error != null ? $"還原失敗：{error}" : $"已還原「{item.Name}」到 {(item.InLazer ? "lazer" : "stable")}";
+            reloadTrash();
         };
-        reloadTrash(msg);
+        reloadTrash();
 
         return dock(new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                new TextBlock { Text = $"被同步刪除的圖譜會保留 {Trash.KeepDays} 天。", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { refresh, restore } }, msg
+                new TextBlock { Text = $"同步時刪除的圖譜會先放在這裡，{Trash.KeepDays} 天後才永久刪除。還原後，下次同步會把這張圖補回另一個遊戲。", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                restore, trashMsg,
             }
-        }, list);
+        }, trashList);
     }
 
-    void reloadTrash(TextBlock? msg)
+    static string trashLine(TrashItem i)
     {
-        trash.Clear();
+        if (!DateTime.TryParseExact(i.Batch, "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var at))
+            return $"{(i.InLazer ? "lazer" : "stable")}　{i.Name}";
+        int left = Math.Max(0, (int)Math.Ceiling((at.AddDays(Trash.KeepDays) - DateTime.Now).TotalDays));
+        return $"{at:MM/dd HH:mm}　{(i.InLazer ? "lazer" : "stable")}　{i.Name}　（{left} 天後永久刪除）";
+    }
+
+    /// <summary>The button names where the map goes back to, and is off while that game is running (lazer can't be written then).</summary>
+    void updateRestore()
+    {
+        if (restore == null) return;
+        if (trashList.SelectedItem is not TrashItem item)
+        {
+            restore.Content = "還原";
+            restore.IsEnabled = false;
+            return;
+        }
+        bool blocked = item.InLazer && service.Games.Lazer;
+        restore.Content = blocked ? "還原到 lazer（請先關閉 lazer）" : $"還原到 {(item.InLazer ? "lazer" : "stable")}";
+        restore.IsEnabled = !blocked;
+    }
+
+    /// <summary>Reloads only when the trash actually changed, so a pass in the background doesn't drop the user's selection.</summary>
+    void reloadTrash()
+    {
         if (!config.IsValid) return;
         try
         {
-            foreach (var i in TrashRestore.List(config.Paths)) trash.Add(i);
+            var items = TrashRestore.List(config.Paths);
+            if (items.Select(i => i.Path).SequenceEqual(trash.Select(i => i.Path))) return;
+            trash.Clear();
+            foreach (var i in items) trash.Add(i);
         }
-        catch (Exception e) { if (msg != null) msg.Text = e.Message; }
+        catch (Exception e) { trashMsg.Text = e.Message; }
     }
 
     static DockPanel dock(Control top, Control fill)
