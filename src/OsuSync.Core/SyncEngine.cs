@@ -56,6 +56,13 @@ public class SyncEngine(SyncPaths p)
             if (!stableRunning) l2s.DedupeFed();
         }
 
+        if (rep.ScoresAdded > 0) rep.Event($"[lazer → stable] 新增 {rep.ScoresAdded} 筆分數");
+        if (rep.ScoresRemoved > 0) rep.Event($"[stable] 移除 {rep.ScoresRemoved} 筆分數（lazer 已刪除）");
+        if (rep.ScoresImported > 0) rep.Event($"[stable → lazer] 新增 {rep.ScoresImported} 筆分數");
+        if (rep.ScoresSkippedMods > 0) rep.Event($"{rep.ScoresSkippedMods} 筆 lazer 分數用了 stable 沒有的 mod，沒有同步到 stable");
+        if (rep.CollectionsChanged) rep.Event("[收藏夾] 兩邊已合併");
+        rep.FinishEvents();
+
         st.SavedBytes += rep.Linker.BytesByKind[LinkKind.Hardlink] + rep.Linker.BytesByKind[LinkKind.Reflink];
         if (rep.ChangeSummary() is { } change)
         {

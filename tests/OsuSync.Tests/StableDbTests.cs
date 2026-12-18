@@ -137,3 +137,28 @@ public class LinkerTests
         if (kind == OsuSync.Core.LinkKind.Hardlink) Assert.Equal(2, OsuSync.Core.Linker.LinkCount(src));
     }
 }
+
+public class ActivityTests
+{
+    [Fact]
+    public void ManyMapsFoldIntoOneLineAndFewAreListed()
+    {
+        var rep = new OsuSync.Core.SyncReport();
+        for (int i = 0; i < 31; i++) rep.SetEvent("[lazer → stable] 新增", $"map {i}");
+        rep.SetEvent("[stable] 移到回收區", "old map");
+        rep.Event("other");
+        rep.FinishEvents();
+        Assert.Equal(["[lazer → stable] 新增 31 個圖譜", "[stable] 移到回收區：old map", "other"], rep.Events);
+    }
+
+    [Fact]
+    public void ActivityLogKeepsRecentAndDropsOld()
+    {
+        string dir = Directory.CreateTempSubdirectory("osusync-test").FullName;
+        File.WriteAllLines(OsuSync.Core.ActivityLog.Path(dir), [$"{DateTime.Now.AddDays(-40):yyyy-MM-dd HH:mm}\told", $"{DateTime.Now.AddDays(-1):yyyy-MM-dd HH:mm}\tkept"]);
+        OsuSync.Core.ActivityLog.Append(dir, ["new"], ["debug detail"]);
+        Assert.Equal(["new", "kept"], OsuSync.Core.ActivityLog.Recent(dir, 10).Select(x => x.Text));
+        Assert.DoesNotContain("old", File.ReadAllText(OsuSync.Core.ActivityLog.Path(dir)));
+        Assert.Contains("debug detail", File.ReadAllText(Path.Combine(dir, "debug.log")));
+    }
+}

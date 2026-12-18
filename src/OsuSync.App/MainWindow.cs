@@ -47,6 +47,7 @@ public class MainWindow : Window
             service.StatusChanged -= onStatus;
             service.Synced -= onSynced;
         };
+        foreach (var (at, text) in ActivityLog.Recent(config.Paths.DataDir, 300)) log.Add($"{at:MM/dd HH:mm}　{text}");
         status.Text = config.Ready ? "等待同步…" : "請先到「設定」確認 lazer 與 stable 資料夾，按「儲存」後開始同步";
         DispatcherTimer.Run(() =>
         {
@@ -64,7 +65,8 @@ public class MainWindow : Window
     {
         summary.Text = (r.LastChangeAt is { } at ? $"最近變動：{at:MM/dd HH:mm}　{r.LastChange}\n" : "") +
                        $"連結省下的空間：{gb(r.TotalSavedBytes)}";
-        foreach (string l in r.Log) log.Insert(0, l);
+        string now = DateTime.Now.ToString("MM/dd HH:mm");
+        foreach (string e in r.Events) log.Insert(0, $"{now}　{e}");
         while (log.Count > 300) log.RemoveAt(log.Count - 1);
     });
 
@@ -75,8 +77,12 @@ public class MainWindow : Window
         return dock(new StackPanel
         {
             Spacing = 8,
-            Children = { status, games, summary, syncNow, new TextBlock { Text = "同步紀錄", FontWeight = Avalonia.Media.FontWeight.Bold } }
-        }, new ListBox { ItemsSource = log });
+            Children = { status, games, summary, syncNow, new TextBlock { Text = $"同步紀錄（保留 {ActivityLog.KeepDays} 天）", FontWeight = Avalonia.Media.FontWeight.Bold } }
+        }, new ListBox
+        {
+            ItemsSource = log,
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((line, _) => new TextBlock { Text = line, TextWrapping = Avalonia.Media.TextWrapping.Wrap }),
+        });
     }
 
     Control settingsTab()

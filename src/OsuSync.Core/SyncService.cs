@@ -78,11 +78,13 @@ public sealed class SyncService : IDisposable
             var rep = new SyncEngine(p).Run(games.Lazer, games.Stable);
             lastSynced = signature(p); // our own writes shouldn't trigger another pass
             lastSeen = lastSynced;
-            Synced?.Invoke(rep);
-            // One notification per new situation, not one per pass while it lasts.
+            // One notification (and one activity line) per new situation, not one per pass while it lasts.
             string notice = string.Join("\n", rep.Notices);
-            if (notice.Length > 0 && notice != lastNotice) Notifier.Show(notice);
+            if (notice.Length > 0 && notice == lastNotice) rep.Events.RemoveAll(rep.Notices.Contains);
+            else if (notice.Length > 0) Notifier.Show(notice);
             lastNotice = notice;
+            ActivityLog.Append(p.DataDir, rep.Events, rep.Log);
+            Synced?.Invoke(rep);
             StatusChanged?.Invoke(status(rep));
         }
         catch (SchemaMismatchException e)
@@ -94,6 +96,7 @@ public sealed class SyncService : IDisposable
         {
             lastSynced = sig;
             StatusChanged?.Invoke($"同步失敗：{e.Message}");
+            ActivityLog.Append(p.DataDir, [$"⚠ 同步失敗：{e.Message}（詳細內容在 error.log）"], []);
             File.AppendAllText(Path.Combine(p.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
         }
         finally

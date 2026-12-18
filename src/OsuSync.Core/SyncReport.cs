@@ -9,10 +9,44 @@ public class SyncReport
     /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
     public int PendingForLazer;
     public long TotalSavedBytes;
+    /// <summary>Technical detail, kept only in debug.log.</summary>
     public readonly List<string> Log = new();
     public Linker Linker = new();
 
     public void Add(string line) => Log.Add($"{DateTime.Now:HH:mm:ss} {line}");
+
+    /// <summary>What the user sees in the activity list (and activity.log): which map, which way, what happened.</summary>
+    public readonly List<string> Events = new();
+
+    public void Event(string line)
+    {
+        Events.Add(line);
+        Add(line);
+    }
+
+    readonly List<(string Head, string Name)> setEvents = new();
+
+    /// <summary>One line per map, e.g. "[lazer → stable] 新增：{folder}"; folded into a count when a pass touches many.</summary>
+    public void SetEvent(string head, string name)
+    {
+        setEvents.Add((head, name));
+        Add($"{head}：{name}");
+    }
+
+    const int max_listed = 30;
+
+    /// <summary>Moves per-map lines into <see cref="Events"/>, ahead of the rest.</summary>
+    public void FinishEvents()
+    {
+        var lines = new List<string>();
+        foreach (var g in setEvents.GroupBy(e => e.Head))
+        {
+            if (g.Count() > max_listed) lines.Add($"{g.Key} {g.Count()} 個圖譜");
+            else lines.AddRange(g.Select(e => $"{g.Key}：{e.Name}"));
+        }
+        Events.InsertRange(0, lines);
+        setEvents.Clear();
+    }
 
     /// <summary>The last pass that changed anything (this one or an earlier one), from the state.</summary>
     public DateTime? LastChangeAt;
@@ -42,7 +76,7 @@ public class SyncReport
     public void Notice(string line)
     {
         Notices.Add(line);
-        Add(line);
+        Event(line);
     }
 }
 

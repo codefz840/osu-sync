@@ -31,7 +31,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         // Deletions first, so an updated map (new set ID, same folder name) can take the old folder's place.
         var gone = st.LazerSetsInStable.Where(kv => !live.Contains(kv.Key)).ToList();
         if (gone.Count > 20 && gone.Count > st.LazerSetsInStable.Count * max_delete_share)
-            rep.Add($"⚠ lazer 少了 {gone.Count} 個已同步的圖譜，數量異常，本次不刪除 stable 的對應資料夾");
+            rep.Event($"⚠ lazer 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 stable 裡對應的圖譜");
         else
         {
             foreach (var (id, (folder, _)) in gone)
@@ -40,7 +40,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 st.LazerSetsInStable.Remove(id);
                 st.StaleOsuDbFolders.Add(folder);
                 rep.SetsRemoved++;
-                rep.Add($"移到回收區：{folder}");
+                rep.SetEvent("[stable] 移到回收區（lazer 已刪除）", folder);
             }
         }
 
@@ -52,7 +52,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             st.LazerSetsInStable.Remove(set.ID);
             st.StaleOsuDbFolders.Add(synced.Folder);
             st.KnownLazerSets.Add(set.ID);
-            rep.Add($"stable 自己也下載了這張圖，移除工具放的重複資料夾：{synced.Folder}");
+            rep.SetEvent("[stable] 移到回收區（stable 自己已有相同的圖）", synced.Folder);
         }
 
         detectEditedOsuFiles(sets);
@@ -97,6 +97,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
             st.LazerSetsInStable[set.ID] = new SyncedSet(folder, linkedAt);
             rep.SetsLinked++;
+            rep.SetEvent("[lazer → stable] 新增", folder);
             if (stableRunning) linkedWhileRunning++;
         }
 
@@ -119,7 +120,8 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         }
         st.FedToStable[set.ID] = folder;
         rep.SetsFed++;
-        rep.Add($"已送進執行中的 stable：{folder}");
+        rep.Add($"已用 .osz 交給執行中的 stable：{folder}");
+        rep.SetEvent("[lazer → stable] 新增", folder);
         return true;
     }
 
@@ -193,7 +195,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 File.Copy(file.FullName, tmp);
                 File.Move(tmp, file.FullName, overwrite: true); // replaces the link with an independent copy
                 synced.Detached.Add(f.Filename);
-                rep.Add($"⚠ stable 編輯器改過 {synced.Folder}/{f.Filename}，已斷開連結；lazer 裡這張圖的檔案也被改到，請在 lazer 重新下載此圖");
+                rep.Notice($"⚠ 你在 stable 編輯器改了「{synced.Folder}」的 {f.Filename}，lazer 裡同一張圖也被改到了。stable 保留你改的版本；lazer 那邊請重新下載這張圖");
             }
         }
     }
