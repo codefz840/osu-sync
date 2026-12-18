@@ -5,7 +5,9 @@ using Realms;
 namespace OsuSync.Core;
 
 public class SchemaMismatchException(ulong file, ulong supported) : Exception(
-    $"lazer 資料庫結構版本 {file} 與本工具支援的版本 {supported} 不同，為避免損壞已停止同步。請更新本工具（或 lazer）。")
+    file > supported
+        ? $"lazer 更新後資料庫版本變成 {file}（osu-sync 只支援 {supported}），為避免損壞資料已停止同步。請更新 osu-sync。"
+        : $"lazer 的資料庫版本 {file} 比 osu-sync 支援的 {supported} 舊，為避免損壞資料已停止同步。請更新 lazer。")
 {
     public ulong File = file, Supported = supported;
 }

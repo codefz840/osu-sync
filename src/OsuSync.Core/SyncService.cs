@@ -11,6 +11,16 @@ public sealed class SyncService : IDisposable
 
     public event Action<SyncReport>? Synced;
     public event Action<string>? StatusChanged;
+    /// <summary>True while syncing is stopped by an error; set before StatusChanged fires.</summary>
+    public bool Stopped { get; private set; }
+    /// <summary>The last status reported, for a window opened after it was sent.</summary>
+    public string? Status { get; private set; }
+
+    void report(string s)
+    {
+        Status = s;
+        StatusChanged?.Invoke(s);
+    }
 
     public (bool Lazer, bool Stable) Games { get; private set; }
     public bool Busy => busy == 1;
@@ -52,7 +62,9 @@ public sealed class SyncService : IDisposable
         var cfg = config();
         if (!cfg.Ready)
         {
-            StatusChanged?.Invoke(cfg.IsValid ? "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾" : "找不到 osu!lazer 或 osu!stable 的資料，請在「設定」重新指定資料夾");
+            // Only a confirmed setup that lost its folders is a stop worth a notification (e.g. a drive not mounted yet).
+            if (cfg.Confirmed) stop("找不到 osu!lazer 或 osu!stable 的資料夾，已暫停同步。資料夾在外接硬碟上的話，接上後會自動繼續；否則請到「設定」重新指定。");
+            else report(cfg.IsValid ? "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾" : "找不到 osu!lazer 或 osu!stable 的資料，請在「設定」重新指定資料夾");
             return;
         }
 
@@ -72,7 +84,7 @@ public sealed class SyncService : IDisposable
         if (!(requested || gameClosed || settled)) return;
 
         requested = false;
-        StatusChanged?.Invoke("同步中…");
+        report("同步中…");
         try
         {
             var rep = new SyncEngine(p).Run(games.Lazer, games.Stable);
@@ -85,18 +97,19 @@ public sealed class SyncService : IDisposable
             lastNotice = notice;
             ActivityLog.Append(p.DataDir, rep.Events, rep.Log);
             Synced?.Invoke(rep);
-            StatusChanged?.Invoke(status(rep));
+            lastError = "";
+            Stopped = false;
+            report(status(rep));
         }
         catch (SchemaMismatchException e)
         {
             lastSynced = sig; // don't retry until something changes
-            StatusChanged?.Invoke(e.Message);
+            stop(e.Message);
         }
         catch (Exception e)
         {
             lastSynced = sig;
-            StatusChanged?.Invoke($"同步失敗：{e.Message}");
-            ActivityLog.Append(p.DataDir, [$"⚠ 同步失敗：{e.Message}（詳細內容在 error.log）"], []);
+            stop($"同步失敗，已暫停：{e.Message}（詳細內容在 error.log，遊戲資料下次有變動時會自動重試）");
             File.AppendAllText(Path.Combine(p.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
         }
         finally
@@ -107,7 +120,20 @@ public sealed class SyncService : IDisposable
         }
     }
 
-    string lastNotice = "";
+    string lastNotice = "", lastError = "";
+
+    /// <summary>Shows a stop in the status, and notifies (and logs) only when it is a different one from the last.</summary>
+    void stop(string msg)
+    {
+        Stopped = true;
+        if (msg != lastError)
+        {
+            Notifier.Show(msg);
+            ActivityLog.Append(AppConfig.DataDir, [$"⚠ {msg}"], []);
+        }
+        lastError = msg;
+        report($"⚠ {msg}");
+    }
 
     static string status(SyncReport rep)
     {

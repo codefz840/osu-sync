@@ -53,7 +53,7 @@ public class MainWindow : Window
             service.Synced -= onSynced;
         };
         foreach (var (at, text) in ActivityLog.Recent(config.Paths.DataDir, 300)) log.Add($"{at:MM/dd HH:mm}　{text}");
-        status.Text = config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾";
+        status.Text = service.Status ?? (config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾");
         DispatcherTimer.Run(() =>
         {
             var g = service.Games;

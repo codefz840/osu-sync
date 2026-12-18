@@ -81,20 +81,37 @@ public class App : Application
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(exit);
 
-        var tray = new TrayIcon { Icon = new WindowIcon(drawIcon()), ToolTipText = "osu-sync", Menu = menu, IsVisible = true };
+        WindowIcon normal = new(drawIcon(false)), alert = new(drawIcon(true));
+        var tray = new TrayIcon { Icon = normal, ToolTipText = "osu-sync", Menu = menu, IsVisible = true };
         tray.Clicked += (_, _) => ShowWindow();
-        service.StatusChanged += s => Dispatcher.UIThread.Post(() => tray.ToolTipText = $"osu-sync — {s}");
+        Action<string?> show = s =>
+        {
+            bool stopped = service.Stopped;
+            Dispatcher.UIThread.Post(() =>
+            {
+                tray.ToolTipText = s == null ? "osu-sync" : $"osu-sync — {s}";
+                tray.Icon = stopped ? alert : normal;
+            });
+        };
+        service.StatusChanged += s => show(s);
+        show(service.Status); // the first check may already have run before we subscribed
         TrayIcon.SetIcons(this, new TrayIcons { tray });
     }
 
-    /// <summary>A plain two-ring glyph, drawn at runtime so the app ships no image assets.</summary>
-    static Bitmap drawIcon()
+    /// <summary>A plain two-ring glyph, drawn at runtime so the app ships no image assets; <paramref name="alert"/> adds a red "!" badge.</summary>
+    static Bitmap drawIcon(bool alert)
     {
         var bmp = new RenderTargetBitmap(new PixelSize(64, 64));
         using (var ctx = bmp.CreateDrawingContext())
         {
             ctx.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xE9, 0x4E, 0x8A)), null, new Point(32, 32), 30, 30);
             ctx.DrawEllipse(null, new Pen(Brushes.White, 5), new Point(32, 32), 18, 18);
+            if (alert)
+            {
+                ctx.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xD3, 0x2F, 0x2F)), new Pen(Brushes.White, 3), new Point(44, 44), 19, 19);
+                ctx.DrawRectangle(Brushes.White, null, new Rect(41, 30, 6, 17));
+                ctx.DrawRectangle(Brushes.White, null, new Rect(41, 51, 6, 6));
+            }
         }
         using var ms = new MemoryStream();
         bmp.Save(ms);
