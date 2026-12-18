@@ -47,7 +47,7 @@ public class MainWindow : Window
             service.StatusChanged -= onStatus;
             service.Synced -= onSynced;
         };
-        status.Text = config.IsValid ? "等待同步…" : "請先在「設定」指定 lazer 與 stable 資料夾";
+        status.Text = config.Ready ? "等待同步…" : "請先到「設定」確認 lazer 與 stable 資料夾，按「儲存」後開始同步";
         DispatcherTimer.Run(() =>
         {
             games.Text = $"lazer：{(service.Games.Lazer ? "執行中" : "未執行")}　stable：{(service.Games.Stable ? "執行中" : "未執行")}";
@@ -87,6 +87,7 @@ public class MainWindow : Window
         {
             config.LazerDir = lazer.Text ?? "";
             config.StableDir = stable.Text ?? "";
+            config.Confirmed = config.IsValid;
             config.Save();
             msg.Text = config.IsValid ? "已儲存" : "找不到 client.realm 或 osu!.db，請確認路徑";
             if (config.IsValid) service.RequestSync();

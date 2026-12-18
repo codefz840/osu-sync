@@ -50,9 +50,9 @@ public sealed class SyncService : IDisposable
     void check()
     {
         var cfg = config();
-        if (!cfg.IsValid)
+        if (!cfg.Ready)
         {
-            StatusChanged?.Invoke("路徑設定無效，請在設定中指定 lazer 與 stable 資料夾");
+            StatusChanged?.Invoke(cfg.IsValid ? "請到「設定」確認 lazer 與 stable 資料夾後按「儲存」，之後才會開始同步" : "路徑設定無效，請在設定中指定 lazer 與 stable 資料夾");
             return;
         }
 

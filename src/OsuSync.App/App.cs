@@ -36,7 +36,7 @@ public class App : Application
         service = new SyncService(() => config);
         setupTray(desktop);
 
-        if (!StartHidden || !config.IsValid) ShowWindow();
+        if (!StartHidden || !config.Ready) ShowWindow();
         _ = ShowRequests?.Invoke(() => Dispatcher.UIThread.Post(ShowWindow), quit.Token);
 
         base.OnFrameworkInitializationCompleted();

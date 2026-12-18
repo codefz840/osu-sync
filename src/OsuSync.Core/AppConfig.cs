@@ -10,6 +10,9 @@ public class AppConfig
     /// <summary>Autostart is turned on at first launch (the default); after that the user's toggle wins.</summary>
     public bool AutostartInitialized { get; set; }
 
+    /// <summary>Set when the user saves the paths. Nothing syncs on guessed paths: a wrong guess would sync the wrong folders.</summary>
+    public bool Confirmed { get; set; }
+
     public static string DataDir => OperatingSystem.IsWindows()
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu-sync")
         : Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osu-sync");
@@ -20,6 +23,8 @@ public class AppConfig
     public SyncPaths Paths => new(LazerDir, StableDir, DataDir);
 
     public bool IsValid => File.Exists(Path.Combine(LazerDir, "client.realm")) && File.Exists(Path.Combine(StableDir, "osu!.db"));
+
+    public bool Ready => Confirmed && IsValid;
 
     public static AppConfig Load()
     {
@@ -54,6 +59,9 @@ public class AppConfig
     static string guessStable(string lazerDir)
     {
         var candidates = new List<string>();
+        // osu-winello (common Linux setup) records the stable folder it launches.
+        string winello = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share"), "osuconfig", "osupath");
+        if (File.Exists(winello)) candidates.Add(File.ReadAllText(winello).Trim());
         if (Path.GetDirectoryName(lazerDir) is { } parent)
             candidates.AddRange(new[] { "osustable", "osu!", "osu" }.Select(n => Path.Combine(parent, n)));
         candidates.Add(OperatingSystem.IsWindows()
