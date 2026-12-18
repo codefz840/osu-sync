@@ -1,3 +1,4 @@
+using System.Text.Json;
 using osu.Game.Collections;
 using OsuSync.Core.Stable;
 
@@ -66,6 +67,13 @@ public class SyncEngine(SyncPaths p)
 
             Dictionary<string, List<StableScore>>? stableScores = null;
             CollectionResult? collections = null;
+            Dictionary<string, CollectionState>? collectionBase = null;
+            // Linking can take a while: a game opened meanwhile must not have its databases written under it.
+            if (!stableRunning && GameDetector.Detect(p.StableDir).Stable)
+            {
+                stableRunning = rep.Interrupted = true;
+                rep.Notice("stable 在同步途中被開啟，已暫停寫入 stable：新圖譜在選歌畫面按 F5（或重開 stable）就會出現，分數和收藏夾等 stable 關閉後再同步");
+            }
             if (!stableRunning)
             {
                 l2s.RegisterInOsuDb(stableMaps);
@@ -75,6 +83,7 @@ public class SyncEngine(SyncPaths p)
                 if (!lazerRunning)
                 {
                     var (cv, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (osuDbVersion, new List<StableCollection>());
+                    collectionBase = JsonSerializer.Deserialize<Dictionary<string, CollectionState>>(JsonSerializer.Serialize(st.Collections));
                     var lazerCols = lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList()));
                     collections = CollectionSync.Merge(st, lazerCols, stableCols);
                     if (collections.StableChanged) CollectionSync.WriteStable(p.CollectionDb, cv, stableCols, collections, stableTrash);
@@ -86,7 +95,14 @@ public class SyncEngine(SyncPaths p)
             var plan = s2l.Plan(lz, stableMaps, stableScores, collections, lazerRunning);
             if (!lazerRunning)
             {
-                if (plan.Any) s2l.Apply(plan, lazerTrash);
+                if (plan.Any && !s2l.Apply(plan, lazerTrash, () => GameDetector.Detect(p.StableDir).Lazer))
+                {
+                    // lazer didn't get the merged collections: keep the old merge base, or the next pass reads their absence as deletions.
+                    if (collectionBase != null) st.Collections = collectionBase;
+                    rep.Interrupted = true;
+                    rep.Notice("lazer 在同步途中被開啟，已暫停寫入 lazer：" +
+                               (rep.PendingForLazer > 0 ? $"剩下 {rep.PendingForLazer} 個圖譜會在 lazer 關閉後繼續匯入" : "分數和收藏夾會在 lazer 關閉後同步"));
+                }
             }
             else if (plan.ImportFolders.Count + plan.UpdateSets.Count > 0)
             {

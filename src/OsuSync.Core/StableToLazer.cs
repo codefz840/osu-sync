@@ -158,9 +158,21 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         return plan.ImportFolders.Count - fed + plan.UpdateSets.Count;
     }
 
-    /// <summary>Applies a plan to the live realm. lazer must be closed.</summary>
-    public void Apply(StableToLazerPlan plan, Trash lazerTrash)
+    /// <summary>
+    /// Applies a plan to the live realm. lazer must be closed: <paramref name="lazerStarted"/> is asked again every few sets, and once it
+    /// says lazer is up the rest stops (sets left go to <see cref="SyncReport.PendingForLazer"/>). False when it stopped early.
+    /// </summary>
+    public bool Apply(StableToLazerPlan plan, Trash lazerTrash, Func<bool> lazerStarted)
     {
+        int done = 0, total = plan.ImportFolders.Count + plan.UpdateSets.Count;
+        bool stopped()
+        {
+            if (done % 10 != 0 || !lazerStarted()) return false;
+            rep.PendingForLazer = total - done;
+            return true;
+        }
+        if (stopped()) return false;
+
         lazerTrash.Backup(p.Realm);
         var storage = new NativeStorage(p.LazerDir);
         using var realm = new RealmAccess(storage, "client.realm"); // purges lazer's pending deletions, as lazer itself does on startup
@@ -181,9 +193,9 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         var importer = new BeatmapImporter(storage, realm);
         var existing = realm.Run(r => r.All<BeatmapSetInfo>().AsEnumerable().Select(x => x.ID).ToHashSet());
-        int done = 0, total = plan.ImportFolders.Count + plan.UpdateSets.Count;
         foreach (string folder in plan.ImportFolders)
         {
+            if (stopped()) return false;
             rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
             var live = importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
             if (live == null)
@@ -207,6 +219,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         foreach (var (folder, id) in plan.UpdateSets)
         {
+            if (stopped()) return false;
             rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
             var original = realm.Run(r =>
             {
@@ -260,6 +273,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         if (plan.Collections?.LazerChanged == true)
             CollectionSync.WriteLazer(realm, plan.Collections);
+        return true;
     }
 
     /// <summary>Keeps a restorable copy of a lazer set about to be deleted: hardlinks of its files laid out as a stable folder (re-importable).</summary>

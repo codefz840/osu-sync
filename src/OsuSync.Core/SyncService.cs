@@ -107,8 +107,9 @@ public sealed class SyncService : IDisposable
         try
         {
             var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress);
-            if (warned) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。");
-            lastSynced = signature(p); // our own writes shouldn't trigger another pass
+            if (warned && !rep.Interrupted) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。"); // an interrupted pass has its own notice
+            // Our own writes shouldn't trigger another pass, but an interrupted one must get one even if the game closed before we saw it open.
+            lastSynced = rep.Interrupted ? "" : signature(p);
             lastSeen = lastSynced;
             // One notification (and one activity line) per new situation, not one per pass while it lasts.
             string notice = string.Join("\n", rep.Notices);

@@ -351,7 +351,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         foreach (var s in scores)
         {
             if (st.LazerScoresInStable.ContainsKey(s.ID) || fromStable.Contains(s.ID)) continue;
-            if (s.BeatmapInfo == null || s.Ruleset.OnlineID is < 0 or > 3) continue;
+            if (s.BeatmapInfo == null || s.BeatmapInfo.BeatmapSet?.DeletePending == true || s.Ruleset.OnlineID is < 0 or > 3) continue; // a deleted map's scores go with it
 
             string md5 = s.BeatmapInfo.MD5Hash;
             long ticks = s.Date.UtcTicks;
