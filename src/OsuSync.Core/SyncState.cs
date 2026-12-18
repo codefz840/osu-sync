@@ -39,6 +39,14 @@ public class SyncState
     /// <summary>Fed folders: the game made its own copy, so stable's files get swapped for links to lazer's once stable is closed.</summary>
     public Dictionary<string, Guid> DedupePending { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>lazer scores left out because stable can't represent their mods; reported only when first seen.</summary>
+    public HashSet<Guid> SkippedScores { get; set; } = new();
+
+    /// <summary>The last pass that changed anything, for the status page: when, and what (<see cref="SyncReport.ChangeSummary"/>).</summary>
+    public DateTime? LastChangeAt { get; set; }
+
+    public string LastChange { get; set; } = "";
+
     public Dictionary<string, CollectionState> Collections { get; set; } = new();
 
     /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>

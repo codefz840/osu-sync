@@ -57,6 +57,13 @@ public class SyncEngine(SyncPaths p)
         }
 
         st.SavedBytes += rep.Linker.BytesByKind[LinkKind.Hardlink] + rep.Linker.BytesByKind[LinkKind.Reflink];
+        if (rep.ChangeSummary() is { } change)
+        {
+            st.LastChangeAt = DateTime.Now;
+            st.LastChange = change;
+        }
+        rep.LastChangeAt = st.LastChangeAt;
+        rep.LastChange = st.LastChange;
         rep.TotalSavedBytes = st.SavedBytes;
 
         // Saved only after everything succeeded: on an exception the next run recomputes from the last good state.

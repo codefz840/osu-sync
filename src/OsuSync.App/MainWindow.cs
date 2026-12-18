@@ -50,7 +50,10 @@ public class MainWindow : Window
         status.Text = config.Ready ? "等待同步…" : "請先到「設定」確認 lazer 與 stable 資料夾，按「儲存」後開始同步";
         DispatcherTimer.Run(() =>
         {
-            games.Text = $"lazer：{(service.Games.Lazer ? "執行中" : "未執行")}　stable：{(service.Games.Stable ? "執行中" : "未執行")}";
+            var g = service.Games;
+            // The running-game line doubles as the reason some things wait, and updates live rather than per pass.
+            games.Text = $"lazer：{(g.Lazer ? "執行中" : "未執行")}　stable：{(g.Stable ? "執行中" : "未執行")}"
+                         + (g.Lazer || g.Stable ? "　（分數和收藏夾會在遊戲關閉後同步）" : "");
             return true;
         }, TimeSpan.FromSeconds(1));
     }
@@ -59,9 +62,8 @@ public class MainWindow : Window
 
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
     {
-        summary.Text = $"lazer → stable：新增 {r.SetsLinked + r.SetsFed} 個圖譜、移除 {r.SetsRemoved}、分數 +{r.ScoresAdded} / -{r.ScoresRemoved}（stable 不支援的 mod 略過 {r.ScoresSkippedMods} 筆）\n" +
-                       $"stable → lazer：匯入 {r.SetsImported} 個圖譜、刪除 {r.SetsDeletedInLazer}、分數 +{r.ScoresImported}　收藏夾{(r.CollectionsChanged ? "已合併" : "無變更")}\n" +
-                       $"連結省下的空間累計：{gb(r.TotalSavedBytes)}";
+        summary.Text = (r.LastChangeAt is { } at ? $"最近變動：{at:MM/dd HH:mm}　{r.LastChange}\n" : "") +
+                       $"連結省下的空間：{gb(r.TotalSavedBytes)}";
         foreach (string l in r.Log) log.Insert(0, l);
         while (log.Count > 300) log.RemoveAt(log.Count - 1);
     });

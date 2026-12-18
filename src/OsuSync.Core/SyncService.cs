@@ -83,7 +83,7 @@ public sealed class SyncService : IDisposable
             string notice = string.Join("\n", rep.Notices);
             if (notice.Length > 0 && notice != lastNotice) Notifier.Show(notice);
             lastNotice = notice;
-            StatusChanged?.Invoke(status(games, rep));
+            StatusChanged?.Invoke(status(rep));
         }
         catch (SchemaMismatchException e)
         {
@@ -106,11 +106,13 @@ public sealed class SyncService : IDisposable
 
     string lastNotice = "";
 
-    static string status((bool Lazer, bool Stable) g, SyncReport rep) =>
-        $"已同步 {DateTime.Now:HH:mm:ss}"
-        + (rep.PendingForLazer > 0 ? $"（stable 有 {rep.PendingForLazer} 個新圖譜要等 lazer 關閉才匯入，之後重開 lazer 就會出現）"
-           : g.Lazer ? "（lazer 執行中：寫入 lazer 的項目等它關閉）" : "")
-        + (g.Stable ? "（stable 執行中：分數與收藏夾等它關閉）" : "");
+    static string status(SyncReport rep)
+    {
+        string head = rep.PendingForLazer > 0
+            ? $"⏳ 有 {rep.PendingForLazer} 個 stable 新圖譜等 lazer 關閉後匯入（{DateTime.Now:HH:mm}）"
+            : $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
+        return head;
+    }
 
     static string signature(SyncPaths p) => string.Join('|',
         new[] { p.Realm, p.OsuDb, p.ScoresDb, p.CollectionDb, p.Songs, p.ReplayDir }.Select(f => (Directory.Exists(f) ? Directory.GetLastWriteTimeUtc(f) : File.GetLastWriteTimeUtc(f)).Ticks));

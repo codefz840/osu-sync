@@ -310,6 +310,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
         var scores = lz.Realm.All<ScoreInfo>().Where(s => !s.DeletePending).ToList();
         var live = scores.Select(s => s.ID).ToHashSet();
+        st.SkippedScores.IntersectWith(live);
 
         foreach (var (id, name) in st.LazerScoresInStable.Where(kv => !live.Contains(kv.Key)).ToList())
         {
@@ -335,7 +336,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             int? mods = LegacyMods(s);
             if (mods == null)
             {
-                rep.ScoresSkippedMods++;
+                if (st.SkippedScores.Add(s.ID)) rep.ScoresSkippedMods++; // counted once, not every pass
                 continue;
             }
 
