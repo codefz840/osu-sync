@@ -22,6 +22,9 @@ public class AppConfig
     /// <summary>One of <see cref="L.Codes"/>: "" follows the system language.</summary>
     public string Language { get; set; } = "";
 
+    /// <summary>What to sync. A category turned off is frozen: nothing of it is added, deleted or changed on either side.</summary>
+    public SyncItems Sync { get; set; } = SyncItems.All;
+
     /// <summary>OSU_SYNC_DATA overrides it (tests), so XDG_DATA_HOME stays the user's own for the games the tool launches.</summary>
     public static string DataDir => Environment.GetEnvironmentVariable("OSU_SYNC_DATA") is { Length: > 0 } d ? d
         : OperatingSystem.IsWindows()

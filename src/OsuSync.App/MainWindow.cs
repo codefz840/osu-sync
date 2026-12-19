@@ -224,7 +224,7 @@ public class MainWindow : Window
             service.Stopped ? ("!", Red, s.TrimStart('⚠', ' ')) :
             s.StartsWith('✔') ? ("✓", Green, s.TrimStart('✔', ' ')) :
             s.StartsWith('⏳') ? ("…", Yellow, s.TrimStart('⏳', ' ')) :
-            service.FirstSync != null || !config.Ready ? ("?", Pink, s) :
+            service.FirstSync is { Review: false } || !config.Ready ? ("?", Pink, s) :
             s.StartsWith(L.T("同步中", "同步中", "Syncing")) || s.StartsWith(L.T("正在", "正在", "Counting")) ? ("↻", Pink, s) :
             ("•", Raised, s);
         syncNow.IsEnabled = glyph != "↻"; // already working
@@ -254,24 +254,36 @@ public class MainWindow : Window
 
     // ---- first sync ----
 
+    readonly TextBlock firstTitle = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) };
     readonly TextBlock firstText = Text();
-    readonly Button firstGo = Btn("", accent: true);
+    readonly Button firstGo = Btn("", accent: true), firstCancel = Btn(L.T("取消", "取消", "Cancel"));
+    (WrapPanel Panel, Action<SyncItems> Set, Func<SyncItems> Get) firstPicks;
+    FirstSyncPreview? firstShown;
     Border firstPanel = null!;
 
     Control firstSyncOffer()
     {
+        firstPicks = SyncPicker(updateFirstSync);
         firstGo.Click += (_, _) =>
         {
-            if (service.FirstSync?.Fits == false) service.RecountFirstSync();
-            else service.ConfirmFirstSync();
+            if (service.FirstSync?.For(firstPicks.Get()).Fits == false) service.RecountFirstSync();
+            else applyPicks(firstPicks.Get());
         };
+        firstCancel.Click += (_, _) => service.Review(null);
         firstPanel = Card(new StackPanel
         {
             Spacing = 10,
-            Children = { new TextBlock { Text = L.T("第一次同步", "第一次同步", "First sync"), FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }, firstText, firstGo },
+            Children = { firstTitle, firstPicks.Panel, firstText, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { firstGo, firstCancel } } },
         }, Pink);
         firstPanel.IsVisible = false;
         return firstPanel;
+    }
+
+    void applyPicks(SyncItems items)
+    {
+        config.Sync = items;
+        config.Save();
+        service.ConfirmFirstSync();
     }
 
     void onFirstSync() => Dispatcher.UIThread.Post(updateFirstSync);
@@ -279,15 +291,33 @@ public class MainWindow : Window
     /// <summary>The first sync of a folder pair waits here: the counts, and a start button that needs both games closed.</summary>
     void updateFirstSync()
     {
+        updateSyncToggles();
         var f = service.FirstSync;
         firstPanel.IsVisible = f != null;
-        syncNow.IsVisible = f == null; // it wouldn't start this sync
-        if (f is not { } c) return;
+        syncNow.IsVisible = f == null || f.Review; // it wouldn't start a first sync
+        if (f == null) return;
+        if (f != firstShown) // a new count: start from the proposed choice
+        {
+            firstShown = f;
+            if (f.Review && f.For(f.Items).Nothing)
+            {
+                applyPicks(f.Items); // nothing to add: just turn them on
+                return;
+            }
+            firstPicks.Set(f.Items);
+        }
+        var c = f.For(firstPicks.Get());
+        bool maps = c.Items.HasFlag(SyncItems.Beatmaps);
         bool running = service.Games.Lazer || service.Games.Stable;
-        firstText.Text = L.T($"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n", $"・lazer → stable：添加 {c.ToStable:N0} 个谱面\n", $"• lazer → stable: add {c.ToStable:N0} maps\n") +
-                         L.T($"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n", $"・stable → lazer：导入 {c.ToLazer:N0} 个谱面\n", $"• stable → lazer: import {c.ToLazer:N0} maps\n") +
-                         L.T("・分數和收藏夾兩邊合併\n", "・分数和收藏夹两边合并\n", "• merge scores and collections on both sides\n") +
-                         (c.CanLink
+        firstTitle.Text = f.Review ? L.T("開啟同步項目", "开启同步项目", "Turn on sync items") : L.T("第一次同步", "第一次同步", "First sync");
+        firstCancel.IsVisible = f.Review;
+        firstText.Text = (maps ? L.T($"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n", $"・lazer → stable：添加 {c.ToStable:N0} 个谱面\n", $"• lazer → stable: add {c.ToStable:N0} maps\n") +
+                                 L.T($"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n", $"・stable → lazer：导入 {c.ToLazer:N0} 个谱面\n", $"• stable → lazer: import {c.ToLazer:N0} maps\n") : "") +
+                         (c.Items.HasFlag(SyncItems.Scores) ? L.T($"・成績：stable 加 {c.ScoresToStable:N0} 筆、lazer 加 {c.ScoresToLazer:N0} 筆\n", $"・成绩：stable 加 {c.ScoresToStable:N0} 条、lazer 加 {c.ScoresToLazer:N0} 条\n", $"• scores: {c.ScoresToStable:N0} to stable, {c.ScoresToLazer:N0} to lazer\n") : "") +
+                         (c.Items.HasFlag(SyncItems.Collections) ? L.T("・收藏夾兩邊合併\n", "・收藏夹两边合并\n", "• merge collections on both sides\n") : "") +
+                         (c.Items.HasFlag(SyncItems.Skins) ? L.T($"・skin：lazer 加 {c.SkinsToLazer:N0} 個\n", $"・skin：lazer 加 {c.SkinsToLazer:N0} 个\n", $"• skins: {c.SkinsToLazer:N0} to lazer\n") : "") +
+                         (c.Items == SyncItems.None ? L.T("・沒有勾選任何項目，不會同步\n", "・没有勾选任何项目，不会同步\n", "• nothing is ticked, so nothing syncs\n") : "") +
+                         (!maps ? "" : c.CanLink
                              ? L.T("・兩個遊戲在同一顆磁碟，用連結共用檔案，幾乎不佔額外空間\n", "・两个游戏在同一个磁盘，用链接共用文件，几乎不占额外空间\n", "• both games are on the same drive, so files are shared by links and take almost no extra space\n")
                              : L.T("・兩個遊戲不在同一顆磁碟（或磁碟不支援連結），檔案要複製一份：\n", "・两个游戏不在同一个磁盘（或磁盘不支持链接），文件要复制一份：\n", "• the games are on different drives (or the drive doesn't support links), so files are copied:\n") +
                                L.T($"　stable 那邊約需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那邊約需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n", $"　stable 那边约需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那边约需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n", $"  stable needs about {gb(c.BytesToStable)} ({gb(c.FreeStable)} free), lazer needs about {gb(c.BytesToLazer)} ({gb(c.FreeLazer)} free)\n")) +
@@ -510,12 +540,53 @@ public class MainWindow : Window
                 Children =
                 {
                     Heading(L.T("遊戲資料夾", "游戏文件夹", "Game folders")), Card(folders),
+                    Heading(L.T("同步項目", "同步项目", "What to sync")), syncItemsCard(),
                     Heading(L.T("一般", "常规", "General")), Card(new StackPanel { Spacing = 10, Children = { Row(Text(L.T("語言", "语言", "Language")), language), Row(Text(L.T("登入時自動啟動（縮小到系統匣）", "登录时自动启动（最小化到系统托盘）", "Start at login (minimized to the tray)")), autostart) } }),
                     spaceHeading, spaceCard,
                     Heading(L.T("其他", "其他", "Other")), Card(about),
                 }
             }
         };
+    }
+
+    readonly Dictionary<SyncItems, ToggleSwitch> syncToggles = new();
+
+    /// <summary>Turning one off takes effect at once; turning one on is counted on the Status tab and waits for the user's go.</summary>
+    Control syncItemsCard()
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        foreach (var (item, name) in SyncCategories())
+        {
+            var t = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0 };
+            t.IsCheckedChanged += (_, _) => toggled(item, t.IsChecked == true);
+            syncToggles[item] = t;
+            panel.Children.Add(Row(Text(name), t));
+        }
+        panel.Children.Add(Muted(L.T("關掉的項目兩邊都不再新增、刪除或修改，已經同步的會留著。重新打開時，「狀態」頁會先列出要同步的數量，確認後才開始。", "关掉的项目两边都不再添加、删除或修改，已经同步的会留着。重新打开时，“状态”页会先列出要同步的数量，确认后才开始。", "Items turned off are no longer added, deleted or changed on either side; what was synced stays. Turning one back on first shows what it would sync on the Status tab and waits for you to confirm."), 12));
+        updateSyncToggles();
+        return Card(panel);
+    }
+
+    /// <summary>On: turned on, or waiting for confirmation on the Status tab.</summary>
+    SyncItems shownSync => config.Sync | (service.Reviewing ?? SyncItems.None);
+
+    void updateSyncToggles()
+    {
+        foreach (var (item, t) in syncToggles) t.IsChecked = shownSync.HasFlag(item);
+    }
+
+    void toggled(SyncItems item, bool on)
+    {
+        if (on == shownSync.HasFlag(item)) return; // set by updateSyncToggles
+        if (on)
+        {
+            service.Review(shownSync | item);
+            tabs.SelectedIndex = 0;
+            return;
+        }
+        config.Sync &= ~item;
+        config.Save();
+        if (service.Reviewing is { } r) service.Review((r & ~item & ~config.Sync) == SyncItems.None ? null : r & ~item);
     }
 
     static TextBlock errorText() => new() { Foreground = B(Red), FontSize = 12, IsVisible = false };

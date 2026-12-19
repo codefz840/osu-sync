@@ -324,7 +324,8 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
     /// Adds stable-representable lazer scores to scores.db + Data/r; removes tool-added ones lazer deleted. Stable must be closed.
     /// With <paramref name="write"/> false only counts the scores it would add (marks state the caller doesn't save).
     /// </summary>
-    public void Scores(bool write = true)
+    /// <param name="onlyMaps">When given, only scores on these maps (MD5s) are added.</param>
+    public void Scores(bool write = true, IReadOnlySet<string>? onlyMaps = null)
     {
         if (!File.Exists(p.ScoresDb)) return;
         var (version, db) = ScoresDb.Read(p.ScoresDb);
@@ -351,6 +352,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             if (s.BeatmapInfo == null || s.BeatmapInfo.BeatmapSet?.DeletePending == true || s.Ruleset.OnlineID is < 0 or > 3) continue; // a deleted map's scores go with it
 
             string md5 = s.BeatmapInfo.MD5Hash;
+            if (onlyMaps?.Contains(md5) == false) continue;
             long ticks = s.Date.UtcTicks;
             if (existing.Contains((md5, ticks / TimeSpan.TicksPerSecond))) continue; // e.g. originally imported from stable
 

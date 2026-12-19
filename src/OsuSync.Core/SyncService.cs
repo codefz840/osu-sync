@@ -91,7 +91,8 @@ public sealed class SyncService : IDisposable
             lastChange = DateTime.UtcNow;
         }
 
-        if (awaitingFirstSync(p, sig)) return;
+        if (awaitingFirstSync(p, sig, cfg.Sync)) return;
+        if (Reviewing is { } items && FirstSync?.PairId != p.PairId) review(p, sig, items);
 
         bool settled = sig != lastSynced && DateTime.UtcNow - lastChange >= Debounce;
         if (!(requested || gameClosed || settled)) return;
@@ -118,7 +119,7 @@ public sealed class SyncService : IDisposable
         {
             Dictionary<string, bool> choices;
             lock (skinChoices) choices = new(skinChoices);
-            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress, choices);
+            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress, choices, cfg.Sync);
             lock (skinChoices)
             {
                 foreach (string k in choices.Keys) skinChoices.Remove(k); // saved in the state now
@@ -182,7 +183,7 @@ public sealed class SyncService : IDisposable
     public event Action? FirstSyncChanged;
     string? confirmedPair, countedAt;
 
-    bool awaitingFirstSync(SyncPaths p, string sig)
+    bool awaitingFirstSync(SyncPaths p, string sig, SyncItems items)
     {
         if (confirmedPair == p.PairId || File.Exists(p.StatePath)) return false;
         if (FirstSync?.PairId == p.PairId || countedAt == p.PairId + sig) return true; // counted, or the count failed and nothing changed since
@@ -191,8 +192,8 @@ public sealed class SyncService : IDisposable
         try
         {
             Counting = 0;
-            var f = new SyncEngine(p).Preview(x => Counting = x);
-            if (f.Nothing)
+            var f = new SyncEngine(p).Preview(x => Counting = x) with { Items = items };
+            if (f.For(items).Nothing)
             {
                 confirmedPair = p.PairId; // nothing to confirm: just sync
                 return false;
@@ -216,9 +217,39 @@ public sealed class SyncService : IDisposable
         FirstSyncChanged?.Invoke();
     }
 
+    /// <summary>Categories being turned back on: counted into <see cref="FirstSync"/> (as a review) while passes go on with the current ones.</summary>
+    public SyncItems? Reviewing { get; private set; }
+
+    public void Review(SyncItems? items)
+    {
+        Reviewing = items;
+        FirstSync = null;
+        FirstSyncChanged?.Invoke();
+        if (items != null) RequestSync();
+    }
+
+    void review(SyncPaths p, string sig, SyncItems items)
+    {
+        report(L.T("正在計算要同步的數量…", "正在计算要同步的数量…", "Counting what to sync…"));
+        try
+        {
+            Counting = 0;
+            FirstSync = new SyncEngine(p).Preview(x => Counting = x) with { Items = items, Review = true };
+            FirstSyncChanged?.Invoke();
+        }
+        catch (Exception e)
+        {
+            Reviewing = null;
+            failed(e, sig);
+        }
+        finally { Counting = null; }
+    }
+
+    /// <summary>The user set <see cref="AppConfig.Sync"/> to their choice first.</summary>
     public void ConfirmFirstSync()
     {
         confirmedPair = FirstSync?.PairId;
+        Reviewing = null;
         FirstSync = null;
         FirstSyncChanged?.Invoke();
         RequestSync();

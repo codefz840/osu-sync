@@ -37,8 +37,9 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
     /// <param name="stableScores">null while stable runs (its scores.db is stale then).</param>
     /// <param name="collections">merge result, only when both games are closed.</param>
     /// <param name="lazerRunning">Folders handed to a running lazer are waited for; once it's closed, unclaimed ones are imported directly.</param>
+    /// <param name="beatmaps">false: no folder is scanned, imported or deleted, so scores attach only to maps lazer already has.</param>
     public StableToLazerPlan Plan(LazerSnapshot lz, IReadOnlyList<StableBeatmap> stableMaps, Dictionary<string, List<StableScore>>? stableScores,
-                                  CollectionResult? collections, bool lazerRunning)
+                                  CollectionResult? collections, bool lazerRunning, bool beatmaps = true)
     {
         var plan = new StableToLazerPlan { Collections = collections };
         var lazerSets = lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending).ToList();
@@ -53,7 +54,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         var incomingMd5 = new HashSet<string>();
         var dbByFolder = stableMaps.GroupBy(m => m.Folder, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-        foreach (string dir in Directory.EnumerateDirectories(p.Songs))
+        foreach (string dir in beatmaps ? Directory.EnumerateDirectories(p.Songs) : [])
         {
             string folder = Path.GetFileName(dir);
             if (ours.Contains(folder) || st.StableFoldersInLazer.ContainsKey(folder) || st.KnownStableFolders.Contains(folder)) continue;
@@ -107,9 +108,9 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             }
         }
 
-        st.StableScanned = true;
+        st.StableScanned |= beatmaps; // the first real scan still treats same-ID pairs as versions the user already had
 
-        var gone = st.StableFoldersInLazer.Where(kv => !Directory.Exists(Path.Combine(p.Songs, kv.Key)) && liveIds.Contains(kv.Value)).ToList();
+        var gone = st.StableFoldersInLazer.Where(kv => beatmaps && !Directory.Exists(Path.Combine(p.Songs, kv.Key)) && liveIds.Contains(kv.Value)).ToList();
         if (gone.Count > 20 && gone.Count > st.StableFoldersInLazer.Count * max_delete_share)
             rep.Event(L.T($"⚠ stable 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 lazer 裡對應的圖譜", $"⚠ stable 一次少了 {gone.Count} 个已同步的谱面，数量异常，这次先不删除 lazer 里对应的谱面", $"⚠ {gone.Count} synced maps vanished from stable at once, which looks wrong; their copies in lazer are kept this time"));
         else

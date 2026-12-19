@@ -82,6 +82,36 @@ public static class Look
         r["ToggleSwitchFillOff"] = B(Sunken);
         r["ToggleSwitchStrokeOff"] = B(Dim);
         r["ScrollBarThumbFill"] = B(Raised);
+        foreach (string state in new[] { "", "PointerOver", "Pressed" })
+        {
+            r["CheckBoxCheckBackgroundFillChecked" + state] = B(state == "Pressed" ? PinkPressed : state == "" ? Pink : PinkHover);
+            r["CheckBoxCheckBackgroundStrokeChecked" + state] = Brushes.Transparent;
+            r["CheckBoxCheckBackgroundStrokeUnchecked" + state] = B(Dim);
+            r["CheckBoxCheckGlyphForegroundChecked" + state] = Brushes.White;
+            r["CheckBoxForegroundChecked" + state] = B(Fg);
+            r["CheckBoxForegroundUnchecked" + state] = B(Fg);
+        }
+    }
+
+    /// <summary>The categories the user can turn on and off, in display order.</summary>
+    public static (SyncItems Item, string Name)[] SyncCategories() =>
+    [
+        (SyncItems.Beatmaps, L.T("圖譜", "谱面", "Beatmaps")),
+        (SyncItems.Scores, L.T("成績（含重播）", "成绩（含回放）", "Scores (with replays)")),
+        (SyncItems.Collections, L.T("收藏夾", "收藏夹", "Collections")),
+        (SyncItems.Skins, "skin"),
+    ];
+
+    /// <summary>One check box per category: Set shows a choice, Get reads it, and <paramref name="changed"/> runs on every change.</summary>
+    public static (WrapPanel Panel, Action<SyncItems> Set, Func<SyncItems> Get) SyncPicker(Action changed)
+    {
+        var boxes = SyncCategories().Select(c => (c.Item, Box: new CheckBox { Content = c.Name, Margin = new Thickness(0, 0, 18, 0) })).ToList();
+        foreach (var b in boxes) b.Box.IsCheckedChanged += (_, _) => changed();
+        var panel = new WrapPanel();
+        panel.Children.AddRange(boxes.Select(b => b.Box));
+        return (panel,
+                items => { foreach (var b in boxes) b.Box.IsChecked = items.HasFlag(b.Item); },
+                () => boxes.Where(b => b.Box.IsChecked == true).Aggregate(SyncItems.None, (a, b) => a | b.Item));
     }
 
     public static Border Card(Control child, Color? edge = null) => new()

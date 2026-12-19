@@ -1,13 +1,41 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using osu.Game.Collections;
 using OsuSync.Core.Stable;
 
 namespace OsuSync.Core;
 
-/// <summary>What the first sync of a folder pair would do. Byte counts are only measured when the folders can't share files by links.</summary>
+/// <summary>The categories the user can turn on and off.</summary>
+[Flags, JsonConverter(typeof(JsonStringEnumConverter<SyncItems>))]
+public enum SyncItems { None = 0, Beatmaps = 1, Scores = 2, Collections = 4, Skins = 8, All = 15 }
+
+/// <summary>What the first sync of a folder pair (or turning categories back on) would do, for all categories; <see cref="For"/> narrows it to a choice.</summary>
+/// <param name="SharedScoresToStable">Scores whose map the other side already has: all that syncs while beatmaps are off.</param>
+/// <param name="Items">The categories proposed.</param>
+/// <param name="Review">Turning categories back on, not a first sync.</param>
 public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool CanLink, long BytesToStable, long BytesToLazer, long FreeStable, long FreeLazer,
-    int ScoresToStable = 0, int ScoresToLazer = 0, CollectionResult? Collections = null, int SkinsToLazer = 0, IReadOnlyList<SkinConflict>? SkinConflicts = null)
+    int ScoresToStable = 0, int ScoresToLazer = 0, CollectionResult? Collections = null, int SkinsToLazer = 0, IReadOnlyList<SkinConflict>? SkinConflicts = null,
+    int SharedScoresToStable = 0, int SharedScoresToLazer = 0, SyncItems Items = SyncItems.All, bool Review = false)
 {
+    /// <summary>Only what the chosen categories would do.</summary>
+    public FirstSyncPreview For(SyncItems s)
+    {
+        bool maps = s.HasFlag(SyncItems.Beatmaps), scores = s.HasFlag(SyncItems.Scores), skins = s.HasFlag(SyncItems.Skins);
+        return this with
+        {
+            ToStable = maps ? ToStable : 0,
+            ToLazer = maps ? ToLazer : 0,
+            BytesToStable = maps ? BytesToStable : 0,
+            BytesToLazer = maps ? BytesToLazer : 0,
+            ScoresToStable = !scores ? 0 : maps ? ScoresToStable : SharedScoresToStable,
+            ScoresToLazer = !scores ? 0 : maps ? ScoresToLazer : SharedScoresToLazer,
+            Collections = s.HasFlag(SyncItems.Collections) ? Collections : null,
+            SkinsToLazer = skins ? SkinsToLazer : 0,
+            SkinConflicts = skins ? SkinConflicts : null,
+            Items = s,
+        };
+    }
+
     const long headroom = 1L << 30; // leave the games room to run
 
     // shortcut: each direction is checked against its own drive; one drive without links (FAT/exFAT) shares its space between both copies. Sum them if that comes up.
@@ -33,6 +61,9 @@ public class SyncEngine(SyncPaths p)
         var l2s = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep);
         var toStable = l2s.PendingAdds(stableMaps);
         l2s.Scores(write: false);
+        int scoresToStable = rep.ScoresWaiting;
+        rep.ScoresWaiting = 0;
+        l2s.Scores(write: false, onlyMaps: stableMaps.Select(m => m.Md5).ToHashSet());
         var stableScores = File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null;
         var (_, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (0, new List<StableCollection>());
         var cols = CollectionSync.Merge(st, lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList())), stableCols);
@@ -49,8 +80,10 @@ public class SyncEngine(SyncPaths p)
             progress?.Invoke(++done / (double)total);
             return files.Sum(f => new FileInfo(f) is { Exists: true } fi ? fi.Length : 0);
         });
+        var incoming = plan.ImportFolders.SelectMany(f => plan.FolderMd5s[f]).ToHashSet();
         return new FirstSyncPreview(p.PairId, toStable.Count, toLazer.Count, canLink, size(toStable), size(toLazer),
-            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresWaiting, plan.ImportScores.Count, cols, skins.NewForLazer, rep.SkinConflicts);
+            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, scoresToStable, plan.ImportScores.Count, cols, skins.NewForLazer, rep.SkinConflicts,
+            rep.ScoresWaiting, plan.ImportScores.Count(s => !incoming.Contains(s.BeatmapMd5!)));
     }
 
     /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
@@ -73,8 +106,11 @@ public class SyncEngine(SyncPaths p)
     }
 
     /// <param name="skinChoices">The user's picks for skins that differed (true: keep stable's), kept in the state until applied.</param>
-    public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null, IReadOnlyDictionary<string, bool>? skinChoices = null)
+    /// <param name="items">Categories turned off are skipped whole, deletions included.</param>
+    public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null, IReadOnlyDictionary<string, bool>? skinChoices = null,
+                          SyncItems items = SyncItems.All)
     {
+        bool maps = items.HasFlag(SyncItems.Beatmaps), scores = items.HasFlag(SyncItems.Scores), cols = items.HasFlag(SyncItems.Collections), skins = items.HasFlag(SyncItems.Skins);
         var rep = new SyncReport { Progress = progress };
         var st = SyncState.Load(p.StatePath);
         foreach (var (folder, stableWins) in skinChoices ?? new Dictionary<string, bool>()) st.SkinChoices[folder] = stableWins;
@@ -88,7 +124,8 @@ public class SyncEngine(SyncPaths p)
         {
             var (osuDbVersion, stableMaps) = File.Exists(p.OsuDb) ? OsuDb.Read(p.OsuDb) : (20150203, new List<StableBeatmap>());
             var l2s = new LazerToStable(p, st, lz, stableTrash, rep);
-            l2s.Beatmaps(stableMaps, stableRunning, stableRunning ? GameFeeder.ForStable(p.StableDir) : null);
+            if (maps) l2s.Beatmaps(stableMaps, stableRunning, stableRunning ? GameFeeder.ForStable(p.StableDir) : null);
+            var sharedOnly = maps ? null : stableMaps.Select(m => m.Md5).ToHashSet(); // without beatmaps, scores only for maps stable has
 
             Dictionary<string, List<StableScore>>? stableScores = null;
             CollectionResult? collections = null;
@@ -101,11 +138,14 @@ public class SyncEngine(SyncPaths p)
             }
             if (!stableRunning)
             {
-                l2s.RegisterInOsuDb(stableMaps);
-                l2s.Scores();
-                if (File.Exists(p.ScoresDb)) stableScores = ScoresDb.Read(p.ScoresDb).ByBeatmap;
+                if (maps) l2s.RegisterInOsuDb(stableMaps);
+                if (scores)
+                {
+                    l2s.Scores(onlyMaps: sharedOnly);
+                    if (File.Exists(p.ScoresDb)) stableScores = ScoresDb.Read(p.ScoresDb).ByBeatmap;
+                }
 
-                if (!lazerRunning)
+                if (!lazerRunning && cols)
                 {
                     var (cv, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (osuDbVersion, new List<StableCollection>());
                     collectionBase = JsonSerializer.Deserialize<Dictionary<string, CollectionState>>(JsonSerializer.Serialize(st.Collections));
@@ -115,9 +155,9 @@ public class SyncEngine(SyncPaths p)
                     rep.CollectionsChanged = collections.LazerChanged || collections.StableChanged;
                 }
             }
-            else l2s.Scores(write: false); // counted for the status only
+            else if (scores) l2s.Scores(write: false, onlyMaps: sharedOnly); // counted for the status only
 
-            if (collections == null) // a game is running: count what will merge once both are closed, then put the state back
+            if (collections == null && cols) // a game is running: count what will merge once both are closed, then put the state back
             {
                 var saved = JsonSerializer.Deserialize<Dictionary<string, CollectionState>>(JsonSerializer.Serialize(st.Collections))!;
                 var (_, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (0, new List<StableCollection>());
@@ -127,11 +167,14 @@ public class SyncEngine(SyncPaths p)
 
             var s2l = new StableToLazer(p, st, rep);
             // While stable runs its scores.db is read only to count: it may be stale, so nothing is imported from it.
-            var plan = s2l.Plan(lz, stableMaps, stableScores ?? (stableRunning && File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null), collections, lazerRunning);
+            var plan = s2l.Plan(lz, stableMaps, stableScores ?? (scores && stableRunning && File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null), collections, lazerRunning, maps);
             int scoresToLazer = stableRunning || lazerRunning ? plan.ImportScores.Count : 0;
             if (stableRunning) plan.ImportScores.Clear();
-            plan.Skins = new SkinSync(p, st, rep);
-            plan.Skins.Run(lz, stableTrash, lazerRunning, lazerRunning ? GameFeeder.ForLazer(p.StableDir) : null);
+            if (skins)
+            {
+                plan.Skins = new SkinSync(p, st, rep);
+                plan.Skins.Run(lz, stableTrash, lazerRunning, lazerRunning ? GameFeeder.ForLazer(p.StableDir) : null);
+            }
             if (!lazerRunning)
             {
                 if (plan.Any && !s2l.Apply(plan, lazerTrash, () => GameDetector.Detect(p.StableDir).Lazer))
@@ -150,7 +193,7 @@ public class SyncEngine(SyncPaths p)
                     rep.Notice(L.T($"stable 有 {rep.PendingForLazer} 個新圖譜要等 lazer 關閉才匯入，之後重開 lazer 就會出現", $"stable 有 {rep.PendingForLazer} 个新谱面要等 lazer 关闭才导入，之后重开 lazer 就会出现", $"{rep.PendingForLazer} new stable maps wait for lazer to close before import; they show up the next time lazer opens"));
             }
 
-            if (!stableRunning) l2s.DedupeFed();
+            if (!stableRunning && maps) l2s.DedupeFed();
 
             rep.ScoresWaiting += scoresToLazer;
             rep.WaitsForLazer = rep.PendingForLazer + rep.SkinsWaiting > 0 || lazerRunning && scoresToLazer + rep.CollectionsWaiting > 0;

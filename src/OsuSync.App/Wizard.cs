@@ -55,9 +55,7 @@ public class Wizard : Window
             timer.Dispose();
             service.Synced -= onSynced;
         };
-        show(0, hello(out var tick), tick, padded: false);
-        // From when it is on screen: building and mapping the window takes about a second of the two.
-        Opened += (_, _) => helloUntil = DateTime.UtcNow.AddSeconds(2);
+        show(0, hello(), padded: false);
     }
 
     void show(int index, Control content, Action? onTick = null, bool padded = true)
@@ -98,10 +96,8 @@ public class Wizard : Window
 
     // ---- 1. hello ----
 
-    DateTime helloUntil = DateTime.MaxValue;
-
-    /// <summary>Moves on by itself after two seconds, unless the user is picking a language: then two seconds after the pick.</summary>
-    Control hello(out Action tick)
+    /// <summary>Waits for "Next", so there is time to pick a language.</summary>
+    Control hello()
     {
         const double w = 600, h = 540;
         var bg = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
@@ -141,20 +137,20 @@ public class Wizard : Window
         }, TimeSpan.FromMilliseconds(16));
 
         var panel = new Panel { Children = { bg } };
-        ComboBox picker = null!;
         void build() // again after a pick, in the new language; the triangles keep drifting
         {
             if (panel.Children.Count > 1) panel.Children.RemoveAt(1);
             FontFamily = Font;
-            picker = LanguagePicker(config, () =>
+            var picker = LanguagePicker(config, () =>
             {
                 relocalize?.Invoke();
-                helloUntil = DateTime.UtcNow.AddSeconds(2);
                 build();
             });
             picker.HorizontalAlignment = HorizontalAlignment.Center;
-            picker.DropDownClosed += (_, _) => helloUntil = DateTime.UtcNow.AddSeconds(2);
-            panel.Children.Add(new StackPanel
+            var next = big(L.T("下一步", "下一步", "Next"));
+            next.Click += (_, _) => showFolders();
+            // Same padding and margin as the other pages, so the button sits where theirs do.
+            panel.Children.Add(new DockPanel { Margin = new Thickness(36, 28, 36, 8), Children = { bottom(new Border { Margin = new Thickness(0, 10, 0, 0), Child = next }), new StackPanel
             {
                 Spacing = 14,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -167,10 +163,9 @@ public class Wizard : Window
                     new Border { Height = 4 },
                     picker,
                 }
-            });
+            } } });
         }
         build();
-        tick = () => { if (DateTime.UtcNow >= helloUntil && !picker.IsDropDownOpen) showFolders(); };
         return panel;
     }
 
@@ -364,8 +359,18 @@ public class Wizard : Window
         var back = new Button { Content = L.T("‹ 改資料夾", "‹ 改文件夹", "‹ Change folders"), FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
         back.Click += (_, _) => showFolders();
         var start = big(L.T("開始同步", "开始同步", "Start sync"));
+        FirstSyncPreview? shown = null;
+        Action? render = null;
+        var picks = SyncPicker(() => render?.Invoke());
+        var picksRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { new TextBlock { Text = L.T("要同步：", "要同步：", "Sync:"), FontSize = 13, Foreground = B(Dim), VerticalAlignment = VerticalAlignment.Center }, picks.Panel },
+        };
         void go(FirstSyncPreview f)
         {
+            config.Sync = f.Items;
+            config.Save();
             started = f;
             startedAt = DateTime.UtcNow;
             freeBefore = freeSpace();
@@ -374,7 +379,7 @@ public class Wizard : Window
         }
         start.Click += (_, _) =>
         {
-            if (service.FirstSync is not { } f || f.PairId != pair) return;
+            if (service.FirstSync?.For(picks.Get()) is not { } f || f.PairId != pair) return;
             if (!f.Fits)
             {
                 service.RecountFirstSync(); // after the user freed space
@@ -385,17 +390,28 @@ public class Wizard : Window
             else show(2, SkinChooser.Build(skins, picks => { service.ChooseSkins(picks); go(f); }, () => go(f)));
         };
 
-        tick = () =>
+        render = () =>
         {
-            var f = service.FirstSync;
-            bool counting = f?.PairId != pair;
-            bar.IsVisible = counting;
-            info.IsVisible = !counting && f!.CanLink;
+            var all = service.FirstSync;
+            bool counting = all?.PairId != pair;
+            if (!counting && all != shown) // a new count: start from the saved choice
+            {
+                shown = all;
+                picks.Set(all!.Items);
+            }
+            var f = all?.For(picks.Get());
+            var on = f?.Items ?? SyncItems.All;
+            string pick(SyncItems item, string text) => on.HasFlag(item) ? text : "—";
+            bar.IsVisible = subtitle.IsVisible = counting;
+            picksRow.IsVisible = !counting; // in the subtitle's place: the page has no room for both
+            info.IsVisible = !counting && f!.CanLink && on.HasFlag(SyncItems.Beatmaps);
             // Skins only lazer has stay there (the user's choice), so stable gains none on the first sync.
-            stable.Set(f?.ToStable.ToString("N0") ?? "", f?.ScoresToStable is { } a ? L.T($"+{a:N0} 筆", $"+{a:N0} 条", $"+{a:N0}") : "", f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : "", "—", counting);
-            lazer.Set(f?.ToLazer.ToString("N0") ?? "", f?.ScoresToLazer is { } b ? L.T($"+{b:N0} 筆", $"+{b:N0} 条", $"+{b:N0}") : "", f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : "", L.T($"+{f?.SkinsToLazer ?? 0} 個", $"+{f?.SkinsToLazer ?? 0} 个", $"+{f?.SkinsToLazer ?? 0}"), counting);
+            stable.Set(pick(SyncItems.Beatmaps, f?.ToStable.ToString("N0") ?? ""), pick(SyncItems.Scores, f?.ScoresToStable is { } a ? L.T($"+{a:N0} 筆", $"+{a:N0} 条", $"+{a:N0}") : ""),
+                       pick(SyncItems.Collections, f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : ""), "—", counting);
+            lazer.Set(pick(SyncItems.Beatmaps, f?.ToLazer.ToString("N0") ?? ""), pick(SyncItems.Scores, f?.ScoresToLazer is { } b ? L.T($"+{b:N0} 筆", $"+{b:N0} 条", $"+{b:N0}") : ""),
+                      pick(SyncItems.Collections, f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : ""), pick(SyncItems.Skins, L.T($"+{f?.SkinsToLazer ?? 0} 個", $"+{f?.SkinsToLazer ?? 0} 个", $"+{f?.SkinsToLazer ?? 0}")), counting);
             warning.Foreground = B(Dim);
-            if (counting)
+            if (counting || f == null)
             {
                 heading.Text = L.T("清點兩邊的圖譜…", "清点两边的谱面…", "Counting maps on both sides…");
                 bar.Value = service.Counting ?? 0;
@@ -409,11 +425,10 @@ public class Wizard : Window
             }
 
             heading.Text = L.T("準備好了", "准备好了", "Ready");
-            subtitle.Text = L.T($"按下「開始同步」後，會把 lazer 的 {f!.ToStable:N0} 個圖譜加進 stable、stable 的 {f.ToLazer:N0} 個加進 lazer，再把兩邊的成績、收藏夾和 skin 互相補齊。", $"按下“开始同步”后，会把 lazer 的 {f!.ToStable:N0} 个谱面加进 stable、stable 的 {f.ToLazer:N0} 个加进 lazer，再把两边的成绩、收藏夹和 skin 互相补齐。", $"Start sync adds lazer's {f.ToStable:N0} maps to stable and stable's {f.ToLazer:N0} to lazer, then fills in scores, collections and skins on both sides.");
             const long headroom = 1L << 30;
             string space(long bytes, long free) => f.CanLink ? L.T($"大小 {MainWindow.gb(bytes)} · 硬碟剩 {MainWindow.gb(free)}", $"大小 {MainWindow.gb(bytes)} · 硬盘剩 {MainWindow.gb(free)}", $"size {MainWindow.gb(bytes)} · {MainWindow.gb(free)} free") : L.T($"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}", $"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}", $"needs {MainWindow.gb(bytes)} · {MainWindow.gb(free)} free");
-            stable.Space.Text = space(f.BytesToStable, f.FreeStable);
-            lazer.Space.Text = space(f.BytesToLazer, f.FreeLazer);
+            stable.Space.Text = pick(SyncItems.Beatmaps, space(f.BytesToStable, f.FreeStable));
+            lazer.Space.Text = pick(SyncItems.Beatmaps, space(f.BytesToLazer, f.FreeLazer));
             stable.Space.Foreground = B(f.CanLink || f.BytesToStable + headroom <= f.FreeStable ? Dim : Red);
             lazer.Space.Foreground = B(f.CanLink || f.BytesToLazer + headroom <= f.FreeLazer ? Dim : Red);
             bool running = service.Games.Lazer || service.Games.Stable;
@@ -422,6 +437,7 @@ public class Wizard : Window
             start.IsEnabled = !running || !f.Fits;
             start.Content = !f.Fits ? L.T("重新計算", "重新计算", "Recount") : running ? L.T("請先關閉 osu!", "请先关闭 osu!", "Close osu! first") : L.T("開始同步", "开始同步", "Start sync");
         };
+        tick = render;
 
         return new DockPanel
         {
@@ -431,7 +447,7 @@ public class Wizard : Window
                 new StackPanel
                 {
                     Spacing = 12,
-                    Children = { heading, subtitle, bar, grid, new StackPanel { Spacing = 8, Children = { info, warning } } },
+                    Children = { heading, subtitle, picksRow, bar, grid, new StackPanel { Spacing = 8, Children = { info, warning } } },
                 }
             }
         };
