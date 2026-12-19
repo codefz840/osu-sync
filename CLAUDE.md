@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-osu-sync keeps osu!lazer and osu!stable in sync (beatmaps, replays, scores, collections, skins). It ships as one self-contained file: an Avalonia tray app for Linux and Windows. `README.md` (Traditional Chinese) is the spec for user-visible sync rules. Keep it current when behavior changes.
+osu-sync keeps osu!lazer and osu!stable in sync (beatmaps, replays, scores, collections, skins). It ships as one self-contained file: an Avalonia tray app for Linux and Windows. `docs/sync-rules.md` (Traditional Chinese) is the spec for user-visible sync rules. Keep it current when behavior changes. `README.md` is a short user guide (intro, requirements, how to use, with screenshots in `docs/images/`), so keep technical detail out of it.
 
 ## Commands
 
