@@ -103,6 +103,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         var fromStable = st.StableFoldersInLazer.Values.ToHashSet();
         var fedToLazer = st.FedToLazer.Values.SelectMany(x => x).ToHashSet(); // claimed by stable→lazer once lazer has them
         var toAdd = new List<(BeatmapSetInfo Set, string Folder)>();
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // two lazer sets can share a name (same set imported twice)
         foreach (var set in sets)
         {
             if (st.LazerSetsInStable.ContainsKey(set.ID) || fromStable.Contains(set.ID) || st.KnownLazerSets.Contains(set.ID)) continue;
@@ -114,7 +115,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             }
 
             string folder = FolderName(set);
-            if (Directory.Exists(Path.Combine(p.Songs, folder)))
+            if (Directory.Exists(Path.Combine(p.Songs, folder)) || !taken.Add(folder))
             {
                 rep.Add(L.T($"跳過（stable 已有同名資料夾）：{folder}", $"跳过（stable 已有同名文件夹）：{folder}", $"Skipped (stable already has a folder with this name): {folder}"));
                 continue;
