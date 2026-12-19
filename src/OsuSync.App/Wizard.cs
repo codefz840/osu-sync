@@ -581,12 +581,23 @@ public class Wizard : Window
         stack.Children.Add(new Border { Height = 4 });
         stack.Children.Add(sub(L.T("之後 osu-sync 會在背景自動同步，要看狀態點系統匣的圖示。", "之后 osu-sync 会在后台自动同步，要看状态点系统托盘的图标。", "From now on osu-sync syncs in the background; click the tray icon to see its status.")));
 
+        // Same switch as in Settings; it is already on from the first launch, so this is where the user can say no.
+        var autostart = new CheckBox { Content = L.T("登入時自動啟動（縮小到系統匣）", "登录时自动启动（最小化到系统托盘）", "Start at login (minimized to the tray)"), HorizontalAlignment = HorizontalAlignment.Center };
+        try { autostart.IsChecked = Autostart.Enabled; } catch (Exception) { autostart.IsChecked = false; }
+        var autostartError = sub("");
+        (autostartError.Foreground, autostartError.IsVisible) = (B(Red), false);
+        autostart.IsCheckedChanged += (_, _) =>
+        {
+            try { Autostart.Enabled = autostart.IsChecked == true; autostartError.IsVisible = false; }
+            catch (Exception e) { (autostartError.Text, autostartError.IsVisible) = (L.T($"無法變更自動啟動：{e.Message}", $"无法变更自动启动：{e.Message}", $"Couldn't change autostart: {e.Message}"), true); }
+        };
+
         var finish = big(L.T("完成", "完成", "Done"));
         finish.Click += (_, _) =>
         {
             Finished = true;
             Close();
         };
-        return new DockPanel { Children = { bottom(new Border { Margin = new Thickness(0, 10, 0, 0), Child = finish }), stack } };
+        return new DockPanel { Children = { bottom(new StackPanel { Spacing = 6, Margin = new Thickness(0, 10, 0, 0), Children = { autostartError, autostart, new Border { Height = 4 }, finish } }), stack } };
     }
 }

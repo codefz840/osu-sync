@@ -41,7 +41,7 @@ Linux 下載後要先允許執行：在檔案管理員的「內容」勾選「�
 
 <img src="docs/images/4-progress.png" width="480">
 
-**5. 完成**：之後就在背景自動同步了。
+**5. 完成**：之後就在背景自動同步了。下面可以選要不要在登入時自動啟動 osu-sync。
 
 <img src="docs/images/5-done.png" width="480">
 
