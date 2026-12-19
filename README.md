@@ -19,6 +19,8 @@
 
 到 [Releases](https://github.com/codefz840/osu-sync/releases) 下載你系統的版本，直接開啟：Windows 是 `osu-sync.exe`，Linux 是 `osu-sync`。第一次開啟會一步一步帶你設定。
 
+Linux 下載後要先允許執行：在檔案管理員的「內容」勾選「允許執行」，或在終端機執行 `chmod +x osu-sync`。
+
 **1. 選語言**
 
 <img src="docs/images/1-hello.png" width="480">
