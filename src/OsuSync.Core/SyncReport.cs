@@ -5,6 +5,8 @@ public class SyncReport
     public int SetsLinked, SetsFed, SetsRemoved, ScoresAdded, ScoresRemoved, ScoresSkippedMods;
     public int SetsImported, SetsDeletedInLazer, ScoresImported;
     public bool CollectionsChanged;
+    /// <summary>The collection merge of this pass, when both games were closed for it.</summary>
+    public CollectionResult? Collections;
 
     /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
     public int PendingForLazer;

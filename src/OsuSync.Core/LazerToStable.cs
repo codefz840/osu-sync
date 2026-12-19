@@ -83,16 +83,9 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
     }
 
-    /// <summary>
-    /// How many lazer sets the next pass would add to stable, and (when <paramref name="withBytes"/>) their size if copied.
-    /// Reads only (marks state the caller doesn't save).
-    /// </summary>
-    public (int Count, long Bytes) PendingAdds(IReadOnlyList<StableBeatmap> stableMaps, bool withBytes)
-    {
-        var sets = pendingAdds(stableOwn(stableMaps), liveSets());
-        long bytes = withBytes ? sets.SelectMany(x => x.Set.Files).Sum(f => new FileInfo(lz.FilePath(f.File.Hash)) is { Exists: true } fi ? fi.Length : 0) : 0;
-        return (sets.Count, bytes);
-    }
+    /// <summary>The files of each lazer set the next pass would add to stable. Reads only (marks state the caller doesn't save).</summary>
+    public List<List<string>> PendingAdds(IReadOnlyList<StableBeatmap> stableMaps) =>
+        pendingAdds(stableOwn(stableMaps), liveSets()).Select(x => x.Set.Files.Select(f => lz.FilePath(f.File.Hash)).ToList()).ToList();
 
     List<BeatmapSetInfo> liveSets() => lz.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending && !s.Protected).ToList();
 
@@ -326,8 +319,11 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             (byte)b.Ruleset.OnlineID, m.Source, m.Tags, folder);
     }
 
-    /// <summary>Adds stable-representable lazer scores to scores.db + Data/r; removes tool-added ones lazer deleted. Stable must be closed.</summary>
-    public void Scores()
+    /// <summary>
+    /// Adds stable-representable lazer scores to scores.db + Data/r; removes tool-added ones lazer deleted. Stable must be closed.
+    /// With <paramref name="write"/> false only counts the scores it would add (marks state the caller doesn't save).
+    /// </summary>
+    public void Scores(bool write = true)
     {
         if (!File.Exists(p.ScoresDb)) return;
         var (version, db) = ScoresDb.Read(p.ScoresDb);
@@ -339,7 +335,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         var live = scores.Select(s => s.ID).ToHashSet();
         st.SkippedScores.IntersectWith(live);
 
-        foreach (var (id, name) in st.LazerScoresInStable.Where(kv => !live.Contains(kv.Key)).ToList())
+        foreach (var (id, name) in write ? st.LazerScoresInStable.Where(kv => !live.Contains(kv.Key)).ToList() : [])
         {
             foreach (var list in db.Values)
                 changed |= list.RemoveAll(s => StableScoreFiles.ReplayFileName(s) == name) > 0;
@@ -367,6 +363,12 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 continue;
             }
 
+            if (!write)
+            {
+                rep.ScoresAdded++;
+                continue;
+            }
+
             long classic = s.LegacyTotalScore ?? s.GetDisplayScore(ScoringMode.Classic);
             string name = StableScoreFiles.ReplayFileName(new StableScore { BeatmapMd5 = md5, Timestamp = ticks });
             Directory.CreateDirectory(p.ReplayDir);
@@ -381,7 +383,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             changed = true;
         }
 
-        if (!changed) return;
+        if (!changed || !write) return;
         trash.Backup(p.ScoresDb);
         ScoresDb.Write(p.ScoresDb, version, db);
     }

@@ -16,7 +16,9 @@ public sealed class SyncService : IDisposable
     /// <summary>True while syncing is stopped by an error; set before StatusChanged fires.</summary>
     public bool Stopped { get; private set; }
     /// <summary>Sets added so far in the running pass, for a progress bar; null when not adding sets.</summary>
-    public (int Done, int Total)? Progress { get; private set; }
+    public (string What, int Done, int Total)? Progress { get; private set; }
+    /// <summary>Fraction of the first-sync count done, while counting.</summary>
+    public double? Counting { get; private set; }
     /// <summary>The last status reported, for a window opened after it was sent.</summary>
     public string? Status { get; private set; }
 
@@ -42,7 +44,11 @@ public sealed class SyncService : IDisposable
         timer = new Timer(_ => tick(), null, TimeSpan.Zero, Interval);
     }
 
-    public void RequestSync() => requested = true;
+    public void RequestSync()
+    {
+        requested = true;
+        timer.Change(TimeSpan.Zero, Interval); // now, not at the next interval: someone is watching
+    }
 
     /// <summary>Runs work that writes sync state or game files (dedupe, restore) while no sync runs. False if a sync is in progress.</summary>
     public bool TryRunExclusive(Action action)
@@ -105,7 +111,7 @@ public sealed class SyncService : IDisposable
             }
             if (DateTime.UtcNow - shown < TimeSpan.FromSeconds(1) && done + 1 < total) return; // the tray tooltip goes over D-Bus
             shown = DateTime.UtcNow;
-            Progress = (done + 1, total);
+            Progress = (what, done + 1, total);
             report($"同步中：{what} {done + 1:N0} / {total:N0}" + (large ? "（完成前請先不要開啟 osu）" : ""));
         }
         try
@@ -164,10 +170,11 @@ public sealed class SyncService : IDisposable
         report("正在計算第一次同步的數量…");
         try
         {
-            var f = new SyncEngine(p).Preview();
-            if (f.ToStable + f.ToLazer == 0)
+            Counting = 0;
+            var f = new SyncEngine(p).Preview(x => Counting = x);
+            if (f.Nothing)
             {
-                confirmedPair = p.PairId; // nothing big to confirm: just sync
+                confirmedPair = p.PairId; // nothing to confirm: just sync
                 return false;
             }
             FirstSync = f;
@@ -177,6 +184,7 @@ public sealed class SyncService : IDisposable
             FirstSyncChanged?.Invoke();
         }
         catch (Exception e) { failed(e, sig); }
+        finally { Counting = null; }
         return true;
     }
 

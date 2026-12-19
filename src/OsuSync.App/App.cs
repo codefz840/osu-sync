@@ -16,7 +16,7 @@ public class App : Application
 
     AppConfig config = null!;
     SyncService service = null!;
-    MainWindow? window;
+    Window? window;
     readonly CancellationTokenSource quit = new();
 
     public override void Initialize()
@@ -58,10 +58,16 @@ public class App : Application
     {
         if (window == null)
         {
-            window = new MainWindow(config, service, Quit);
-            window.Closed += (_, _) =>
+            // First use walks through the folders and the first sync, a page at a time.
+            var w = window = config.Confirmed ? new MainWindow(config, service, Quit) : new Wizard(config, service);
+            w.Closed += (_, _) =>
             {
                 window = null; // closing the window only hides to tray; the service keeps running
+                if (w is Wizard { Finished: true })
+                {
+                    if (!trayAvailable()) ShowWindow(); // the last page points at the tray icon; without one, the app would seem gone
+                    return;
+                }
                 if (config.CloseHintShown) return;
                 Notifier.Show("osu-sync 會在背景繼續同步。要重新打開或結束，請點系統匣的圖示（或再開一次 osu-sync）。");
                 config.CloseHintShown = true;
@@ -70,6 +76,19 @@ public class App : Application
         }
         window.Show();
         window.Activate();
+    }
+
+    static bool trayAvailable()
+    {
+        if (!OperatingSystem.IsLinux()) return true;
+        try
+        {
+            // shortcut: asks systemd's busctl whether a StatusNotifier host is on the session bus; without busctl it says no and the window opens.
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("busctl", "--user status org.kde.StatusNotifierWatcher") { RedirectStandardOutput = true, RedirectStandardError = true });
+            p!.WaitForExit(2000);
+            return p.HasExited && p.ExitCode == 0;
+        }
+        catch (Exception) { return false; }
     }
 
     void setupTray(IClassicDesktopStyleApplicationLifetime desktop)

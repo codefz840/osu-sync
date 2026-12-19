@@ -11,6 +11,8 @@ public class CollectionResult
 {
     public readonly Dictionary<string, MergedCollection> ByName = new();
     public bool LazerChanged, StableChanged;
+    /// <summary>Collections each side gains, and existing ones whose maps change, for the user.</summary>
+    public int LazerNew, LazerUpdated, StableNew, StableUpdated;
 }
 
 /// <summary>Merges same-named collections across both games. Only run when both are closed (each side is written).</summary>
@@ -37,6 +39,10 @@ public static class CollectionSync
 
             var m = new MergedCollection(newL, newS, inL && newL.Count == 0 && cs.CreatedInLazer, inS && newS.Count == 0 && cs.CreatedInStable);
             result.ByName[name] = m;
+            if (!inL && newL.Count > 0) result.LazerNew++;
+            else if (inL && !newL.SetEquals(curL)) result.LazerUpdated++;
+            if (!inS && newS.Count > 0) result.StableNew++;
+            else if (inS && !newS.SetEquals(curS)) result.StableUpdated++;
             result.LazerChanged |= !newL.SetEquals(curL) || (!inL && newL.Count > 0) || m.DeleteInLazer;
             result.StableChanged |= !newS.SetEquals(curS) || (!inS && newS.Count > 0) || m.DeleteInStable;
         }

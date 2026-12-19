@@ -5,31 +5,49 @@ using OsuSync.Core.Stable;
 namespace OsuSync.Core;
 
 /// <summary>What the first sync of a folder pair would do. Byte counts are only measured when the folders can't share files by links.</summary>
-public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool CanLink, long BytesToStable, long BytesToLazer, long FreeStable, long FreeLazer)
+public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool CanLink, long BytesToStable, long BytesToLazer, long FreeStable, long FreeLazer,
+    int ScoresToStable = 0, int ScoresToLazer = 0, CollectionResult? Collections = null)
 {
     const long headroom = 1L << 30; // leave the games room to run
 
     // shortcut: each direction is checked against its own drive; one drive without links (FAT/exFAT) shares its space between both copies. Sum them if that comes up.
     public bool Fits => CanLink || (BytesToStable + headroom <= FreeStable && BytesToLazer + headroom <= FreeLazer);
+
+    /// <summary>The first pass would change nothing in either game.</summary>
+    public bool Nothing => ToStable + ToLazer + ScoresToStable + ScoresToLazer == 0 && Collections is not { LazerChanged: true } and not { StableChanged: true };
 }
 
 /// <summary>One full sync pass. Each game's databases are only written while that game is closed.</summary>
 public class SyncEngine(SyncPaths p)
 {
     /// <summary>What a first pass would add each way, without changing the games (state is not saved).</summary>
-    public FirstSyncPreview Preview()
+    /// <param name="progress">Fraction done; sizing the sets is most of the time.</param>
+    public FirstSyncPreview Preview(Action<double>? progress = null)
     {
         var st = SyncState.Load(p.StatePath);
         var rep = new SyncReport();
         bool canLink = CanLink(p.LazerDir, p.StableDir);
         using var lz = LazerSnapshot.Open(p.LazerDir, p.DataDir);
         var (_, stableMaps) = File.Exists(p.OsuDb) ? OsuDb.Read(p.OsuDb) : (0, new List<StableBeatmap>());
-        var (toStable, bytesToStable) = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep).PendingAdds(stableMaps, !canLink);
-        var plan = new StableToLazer(p, st, rep).Plan(lz, stableMaps, null, null, false);
-        var folders = plan.ImportFolders.Concat(plan.UpdateSets.Select(u => u.Folder)).ToList();
-        long bytesToLazer = canLink ? 0 : folders.Sum(f => new DirectoryInfo(Path.Combine(p.Songs, f)).EnumerateFiles("*", SearchOption.AllDirectories).Sum(fi => fi.Length));
-        return new FirstSyncPreview(p.PairId, toStable, folders.Count, canLink, bytesToStable, bytesToLazer,
-            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace);
+        var l2s = new LazerToStable(p, st, lz, new Trash(p.StableDir), rep);
+        var toStable = l2s.PendingAdds(stableMaps);
+        l2s.Scores(write: false);
+        var stableScores = File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null;
+        var (_, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (0, new List<StableCollection>());
+        var cols = CollectionSync.Merge(st, lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList())), stableCols);
+        var plan = new StableToLazer(p, st, rep).Plan(lz, stableMaps, stableScores, cols, false);
+        var toLazer = plan.ImportFolders.Concat(plan.UpdateSets.Select(u => u.Folder))
+                          .Select(f => new DirectoryInfo(Path.Combine(p.Songs, f)).EnumerateFiles("*", SearchOption.AllDirectories).Select(fi => fi.FullName).ToList()).ToList();
+
+        // The sizes are shown even when the files will be shared: they say how much sharing saves.
+        int done = 0, total = toStable.Count + toLazer.Count;
+        long size(List<List<string>> sets) => sets.Sum(files =>
+        {
+            progress?.Invoke(++done / (double)total);
+            return files.Sum(f => new FileInfo(f) is { Exists: true } fi ? fi.Length : 0);
+        });
+        return new FirstSyncPreview(p.PairId, toStable.Count, toLazer.Count, canLink, size(toStable), size(toLazer),
+            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresAdded, plan.ImportScores.Count, cols);
     }
 
     /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
@@ -85,7 +103,7 @@ public class SyncEngine(SyncPaths p)
                     var (cv, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (osuDbVersion, new List<StableCollection>());
                     collectionBase = JsonSerializer.Deserialize<Dictionary<string, CollectionState>>(JsonSerializer.Serialize(st.Collections));
                     var lazerCols = lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList()));
-                    collections = CollectionSync.Merge(st, lazerCols, stableCols);
+                    collections = rep.Collections = CollectionSync.Merge(st, lazerCols, stableCols);
                     if (collections.StableChanged) CollectionSync.WriteStable(p.CollectionDb, cv, stableCols, collections, stableTrash);
                     rep.CollectionsChanged = collections.LazerChanged || collections.StableChanged;
                 }

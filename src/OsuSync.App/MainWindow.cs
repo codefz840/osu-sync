@@ -43,7 +43,7 @@ public class MainWindow : Window
         this.config = config;
         this.service = service;
         Title = "osu-sync";
-        FontFamily = new FontFamily("Microsoft JhengHei UI, Noto Sans CJK TC, Noto Sans TC, PingFang TC, sans-serif"); // one CJK face, no per-glyph fallback mixing
+        FontFamily = Font;
         Width = 820;
         Height = 640;
         MinWidth = 600;
@@ -65,7 +65,6 @@ public class MainWindow : Window
             Children = { dockTop(header()), tabs },
         };
 
-        if (!config.Confirmed) tabs.SelectedIndex = 1; // first use: confirm the two folders before anything syncs
         service.StatusChanged += onStatus;
         service.Synced += onSynced;
         service.FirstSyncChanged += onFirstSync;
@@ -376,9 +375,7 @@ public class MainWindow : Window
         var lazerErr = errorText();
         var stableErr = errorText();
         var msg = Muted();
-        var welcome = Card(Text("第一次使用：請確認下面兩個資料夾是你正在使用的 osu!lazer 和 osu!stable。工具已自動找到；不知道在哪裡的話，打開遊戲，這裡會自動填入。不對的話按「瀏覽…」修改。"), Pink);
-        welcome.IsVisible = !config.Confirmed;
-        var save = Btn(config.Confirmed ? "儲存" : "確認", accent: true);
+        var save = Btn("儲存", accent: true); // first use goes through the wizard, so the folders here were confirmed once already
 
         bool lazerOk() => File.Exists(Path.Combine(lazer.Text ?? "", "client.realm"));
         bool stableOk() => File.Exists(Path.Combine(stable.Text ?? "", "osu!.db"));
@@ -425,18 +422,15 @@ public class MainWindow : Window
 
         save.Click += (_, _) =>
         {
-            bool first = !config.Confirmed;
             config.LazerDir = lazer.Text ?? "";
             config.StableDir = stable.Text ?? "";
             config.Confirmed = config.IsValid;
             config.Save();
             if (!config.IsValid) return;
-            welcome.IsVisible = false;
             spaceCard.IsVisible = spaceHeading.IsVisible = true;
-            save.Content = "儲存";
             msg.Text = "已儲存";
             service.RequestSync();
-            if (first) tabs.SelectedIndex = 0; // where the first sync's counts come up for confirmation
+            tabs.SelectedIndex = 0; // a new folder pair's first-sync counts come up there for confirmation
         };
 
         var autostart = new ToggleSwitch { IsChecked = safe(() => Autostart.Enabled), OnContent = "", OffContent = "", MinWidth = 0 };
@@ -476,7 +470,6 @@ public class MainWindow : Window
                 Margin = new Thickness(0, 0, 8, 8),
                 Children =
                 {
-                    welcome,
                     Heading("遊戲資料夾"), Card(folders),
                     Heading("一般"), Card(Row(Text("登入時自動啟動（縮小到系統匣）"), autostart)),
                     spaceHeading, spaceCard,
@@ -588,7 +581,7 @@ public class MainWindow : Window
         finally { trashEmpty.IsVisible = trash.Count == 0; }
     }
 
-    static string gb(long bytes) => $"{bytes / 1073741824.0:F2} GB";
+    internal static string gb(long bytes) => $"{bytes / 1073741824.0:F2} GB";
 
     static bool safe(Func<bool> f)
     {

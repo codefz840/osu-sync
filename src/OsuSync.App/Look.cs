@@ -14,6 +14,7 @@ public static class Look
         Sunken = Color.Parse("#120F14"), Fg = Color.Parse("#F2EBF0"), Dim = Color.Parse("#9E92A0");
 
     public static IBrush B(Color c) => new SolidColorBrush(c);
+    public static readonly FontFamily Font = new("Microsoft JhengHei UI, Noto Sans CJK TC, Noto Sans TC, PingFang TC, sans-serif"); // one CJK face, no per-glyph fallback mixing
     static Color alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 
     /// <summary>Fluent theme resources overridden app-wide, so stock controls pick up the palette.</summary>
