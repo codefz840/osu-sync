@@ -39,7 +39,7 @@ public static class GameFeeder
     public static void CleanOld(string dir)
     {
         if (!Directory.Exists(dir)) return;
-        foreach (var f in new DirectoryInfo(dir).GetFiles("*.osz").Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)))
+        foreach (var f in new DirectoryInfo(dir).GetFiles("*.os?").Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)))
             f.Delete();
     }
 

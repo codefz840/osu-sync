@@ -49,6 +49,13 @@ public class SyncState
 
     public Dictionary<string, CollectionState> Collections { get; set; } = new();
 
+    /// <summary>stable Skins folder → the lazer skin kept in step with it.</summary>
+    public Dictionary<string, SkinPair> Skins { get; set; } = new();
+    /// <summary>For skins that differed when first paired: true keeps stable's version, false lazer's (the user's pick).</summary>
+    public Dictionary<string, bool> SkinChoices { get; set; } = new();
+    /// <summary>stable skins handed to the running lazer, claimed by name once it has imported them.</summary>
+    public HashSet<string> SkinsFedToLazer { get; set; } = new();
+
     /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>
     public long SavedBytes { get; set; }
 

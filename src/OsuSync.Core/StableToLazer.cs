@@ -25,8 +25,9 @@ public class StableToLazerPlan
     public readonly List<(string Folder, Guid LazerId)> DeleteSets = new();
     public readonly List<StableScore> ImportScores = new();
     public CollectionResult? Collections;
+    public SkinSync? Skins;
 
-    public bool Any => ImportFolders.Count + UpdateSets.Count + DeleteSets.Count + ImportScores.Count > 0 || Collections?.LazerChanged == true;
+    public bool Any => ImportFolders.Count + UpdateSets.Count + DeleteSets.Count + ImportScores.Count > 0 || Collections?.LazerChanged == true || Skins?.LazerWork == true;
 }
 
 public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
@@ -279,6 +280,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         if (plan.Collections?.LazerChanged == true)
             CollectionSync.WriteLazer(realm, plan.Collections);
+        plan.Skins?.ApplyLazer(storage, realm, lazerTrash);
         return true;
     }
 

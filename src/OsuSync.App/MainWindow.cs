@@ -78,10 +78,12 @@ public class MainWindow : Window
         showStatus(service.Status ?? (config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾"));
         updateFirstSync();
         updateGames();
+        updateSkins();
         DispatcherTimer.Run(() =>
         {
             updateGames(); // the running-game chips double as the reason some things wait, and update live rather than per pass
             updateFirstSync();
+            updateSkins();
             autofill();
             return true;
         }, TimeSpan.FromSeconds(1));
@@ -161,7 +163,7 @@ public class MainWindow : Window
         main.Children.Add(syncNow);
         main.Children.Add(text);
 
-        var top = new StackPanel { Spacing = 10, Children = { Card(main), firstSyncOffer(), spaceOffer(), Heading($"動態　（保留 {ActivityLog.KeepDays} 天）") } };
+        var top = new StackPanel { Spacing = 10, Children = { Card(main), firstSyncOffer(), skinOffer(), spaceOffer(), Heading($"動態　（保留 {ActivityLog.KeepDays} 天）") } };
         var list = new ItemsControl { ItemsSource = log, ItemTemplate = new FuncDataTemplate<LogLine>((l, _) => logRow(l)) };
         var empty = Muted("還沒有同步紀錄");
         empty.Margin = new Thickness(0, 6);
@@ -235,6 +237,7 @@ public class MainWindow : Window
 
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
     {
+        updateSkins();
         summary.Text = (r.LastChangeAt is { } at ? $"最近變動：{at:MM/dd HH:mm}　{r.LastChange}\n" : "") +
                        $"連結省下的空間：{gb(r.TotalSavedBytes)}";
         summary.IsVisible = true;
@@ -290,6 +293,31 @@ public class MainWindow : Window
                              : "\n空間不夠：請先清出空間後按「重新計算」，或把兩個遊戲放在同一顆磁碟，再到「設定」重新指定資料夾。");
         firstGo.IsEnabled = !running || !c.Fits;
         firstGo.Content = !c.Fits ? "重新計算" : running ? "請先關閉 osu!lazer 和 osu!stable" : "開始同步";
+    }
+
+    // ---- skins that differ ----
+
+    readonly TextBlock skinTitle = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) };
+    Border skinPanel = null!;
+
+    Control skinOffer()
+    {
+        var choose = Btn("選擇…", accent: true);
+        choose.Click += (_, _) => new SkinChooserWindow(service.SkinConflicts, service.ChooseSkins).ShowDialog(this);
+        skinPanel = Card(new StackPanel
+        {
+            Spacing = 10,
+            Children = { skinTitle, Text("這些 skin 在 stable 和 lazer 的內容不同，工具不知道哪邊才是你要的。選好之前它們先不同步。"), choose },
+        }, Pink);
+        skinPanel.IsVisible = false;
+        return skinPanel;
+    }
+
+    void updateSkins()
+    {
+        int n = service.SkinConflicts.Count;
+        skinPanel.IsVisible = n > 0 && service.FirstSync == null;
+        skinTitle.Text = $"有 {n} 個 skin 兩邊不一樣";
     }
 
     // ---- free-space offer ----
@@ -512,7 +540,7 @@ public class MainWindow : Window
         {
             Spacing = 6,
             Margin = new Thickness(0, 0, 0, 10),
-            Children = { Muted($"同步時刪除的圖譜會先放在這裡，{Trash.KeepDays} 天後才永久刪除。還原後，下次同步會把它補回另一個遊戲。"), trashMsg, trashEmpty },
+            Children = { Muted($"同步時刪除的圖譜和 skin 會先放在這裡，{Trash.KeepDays} 天後才永久刪除。還原後，下次同步會把它補回另一個遊戲。"), trashMsg, trashEmpty },
         };
         return Fill(top, new ScrollViewer { Content = list });
     }
@@ -560,7 +588,7 @@ public class MainWindow : Window
 
     static string trashLine(TrashItem i)
     {
-        string game = i.InLazer ? "lazer" : "stable";
+        string game = (i.InLazer ? "lazer" : "stable") + (i.Skin ? " skin" : "");
         if (!DateTime.TryParseExact(i.Batch, "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var at)) return game;
         int left = Math.Max(0, (int)Math.Ceiling((at.AddDays(Trash.KeepDays) - DateTime.Now).TotalDays));
         return $"{game} · {at:MM/dd HH:mm} 刪除 · {left} 天後永久刪除";

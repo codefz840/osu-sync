@@ -6,7 +6,7 @@ namespace OsuSync.Core;
 
 /// <summary>What the first sync of a folder pair would do. Byte counts are only measured when the folders can't share files by links.</summary>
 public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool CanLink, long BytesToStable, long BytesToLazer, long FreeStable, long FreeLazer,
-    int ScoresToStable = 0, int ScoresToLazer = 0, CollectionResult? Collections = null)
+    int ScoresToStable = 0, int ScoresToLazer = 0, CollectionResult? Collections = null, int SkinsToLazer = 0, IReadOnlyList<SkinConflict>? SkinConflicts = null)
 {
     const long headroom = 1L << 30; // leave the games room to run
 
@@ -14,7 +14,8 @@ public record FirstSyncPreview(string PairId, int ToStable, int ToLazer, bool Ca
     public bool Fits => CanLink || (BytesToStable + headroom <= FreeStable && BytesToLazer + headroom <= FreeLazer);
 
     /// <summary>The first pass would change nothing in either game.</summary>
-    public bool Nothing => ToStable + ToLazer + ScoresToStable + ScoresToLazer == 0 && Collections is not { LazerChanged: true } and not { StableChanged: true };
+    public bool Nothing => ToStable + ToLazer + ScoresToStable + ScoresToLazer + SkinsToLazer + (SkinConflicts?.Count ?? 0) == 0
+                           && Collections is not { LazerChanged: true } and not { StableChanged: true };
 }
 
 /// <summary>One full sync pass. Each game's databases are only written while that game is closed.</summary>
@@ -36,6 +37,8 @@ public class SyncEngine(SyncPaths p)
         var (_, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (0, new List<StableCollection>());
         var cols = CollectionSync.Merge(st, lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList())), stableCols);
         var plan = new StableToLazer(p, st, rep).Plan(lz, stableMaps, stableScores, cols, false);
+        var skins = new SkinSync(p, st, rep);
+        skins.Run(lz, null, false, null, write: false);
         var toLazer = plan.ImportFolders.Concat(plan.UpdateSets.Select(u => u.Folder))
                           .Select(f => new DirectoryInfo(Path.Combine(p.Songs, f)).EnumerateFiles("*", SearchOption.AllDirectories).Select(fi => fi.FullName).ToList()).ToList();
 
@@ -47,7 +50,7 @@ public class SyncEngine(SyncPaths p)
             return files.Sum(f => new FileInfo(f) is { Exists: true } fi ? fi.Length : 0);
         });
         return new FirstSyncPreview(p.PairId, toStable.Count, toLazer.Count, canLink, size(toStable), size(toLazer),
-            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresWaiting, plan.ImportScores.Count, cols);
+            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresWaiting, plan.ImportScores.Count, cols, skins.NewForLazer, rep.SkinConflicts);
     }
 
     /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
@@ -67,10 +70,12 @@ public class SyncEngine(SyncPaths p)
         }
     }
 
-    public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null)
+    /// <param name="skinChoices">The user's picks for skins that differed (true: keep stable's), kept in the state until applied.</param>
+    public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null, IReadOnlyDictionary<string, bool>? skinChoices = null)
     {
         var rep = new SyncReport { Progress = progress };
         var st = SyncState.Load(p.StatePath);
+        foreach (var (folder, stableWins) in skinChoices ?? new Dictionary<string, bool>()) st.SkinChoices[folder] = stableWins;
         var stableTrash = new Trash(p.StableDir);
         var lazerTrash = new Trash(p.LazerDir);
         stableTrash.Purge();
@@ -123,6 +128,8 @@ public class SyncEngine(SyncPaths p)
             var plan = s2l.Plan(lz, stableMaps, stableScores ?? (stableRunning && File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null), collections, lazerRunning);
             int scoresToLazer = stableRunning || lazerRunning ? plan.ImportScores.Count : 0;
             if (stableRunning) plan.ImportScores.Clear();
+            plan.Skins = new SkinSync(p, st, rep);
+            plan.Skins.Run(lz, stableTrash, lazerRunning, lazerRunning ? GameFeeder.ForLazer(p.StableDir) : null);
             if (!lazerRunning)
             {
                 if (plan.Any && !s2l.Apply(plan, lazerTrash, () => GameDetector.Detect(p.StableDir).Lazer))
@@ -144,7 +151,7 @@ public class SyncEngine(SyncPaths p)
             if (!stableRunning) l2s.DedupeFed();
 
             rep.ScoresWaiting += scoresToLazer;
-            rep.WaitsForLazer = rep.PendingForLazer > 0 || lazerRunning && scoresToLazer + rep.CollectionsWaiting > 0;
+            rep.WaitsForLazer = rep.PendingForLazer + rep.SkinsWaiting > 0 || lazerRunning && scoresToLazer + rep.CollectionsWaiting > 0;
             rep.WaitsForStable = stableRunning && rep.ScoresWaiting + rep.CollectionsWaiting > 0;
         }
 

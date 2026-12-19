@@ -4,8 +4,9 @@ using osu.Game.Database;
 
 namespace OsuSync.Core;
 
-/// <param name="InLazer">true: a set removed from lazer (restored by re-importing, lazer must be closed). false: a stable Songs folder.</param>
-public record TrashItem(bool InLazer, string Batch, string Path, string Name);
+/// <param name="InLazer">true: removed from lazer (restored by re-importing, lazer must be closed). false: a stable folder.</param>
+/// <param name="Skin">a skin rather than a beatmap set.</param>
+public record TrashItem(bool InLazer, string Batch, string Path, string Name, bool Skin = false);
 
 public static class TrashRestore
 {
@@ -18,10 +19,13 @@ public static class TrashRestore
             if (!Directory.Exists(dir)) continue;
             foreach (string batch in Directory.EnumerateDirectories(dir).Where(b => System.IO.Path.GetFileName(b) != "backup"))
             {
-                string parent = inLazer ? batch : System.IO.Path.Combine(batch, "Songs");
-                if (!Directory.Exists(parent)) continue;
-                items.AddRange(Directory.EnumerateDirectories(parent)
-                                        .Select(d => new TrashItem(inLazer, System.IO.Path.GetFileName(batch), d, System.IO.Path.GetFileName(d))));
+                // lazer sets sit at the top of a batch; skins under Skins (whole skins) and skin-files (single replaced files, not listed).
+                string sets = inLazer ? batch : System.IO.Path.Combine(batch, "Songs"), skins = System.IO.Path.Combine(batch, "Skins");
+                foreach (var (parent, skin) in new[] { (sets, false), (skins, true) })
+                    if (Directory.Exists(parent))
+                        items.AddRange(Directory.EnumerateDirectories(parent)
+                                                .Where(d => skin || !inLazer || System.IO.Path.GetFileName(d) is not ("Skins" or "skin-files"))
+                                                .Select(d => new TrashItem(inLazer, System.IO.Path.GetFileName(batch), d, System.IO.Path.GetFileName(d), skin)));
             }
         }
         return items.OrderByDescending(i => i.Batch).ToList();
@@ -34,8 +38,8 @@ public static class TrashRestore
     {
         if (!item.InLazer)
         {
-            string dest = System.IO.Path.Combine(p.Songs, item.Name);
-            if (Directory.Exists(dest)) throw new IOException($"Songs 裡已有「{item.Name}」");
+            string dest = System.IO.Path.Combine(item.Skin ? p.Skins : p.Songs, item.Name);
+            if (Directory.Exists(dest)) throw new IOException($"{(item.Skin ? "Skins" : "Songs")} 裡已有「{item.Name}」");
             Directory.Move(item.Path, dest);
             return;
         }
@@ -43,9 +47,13 @@ public static class TrashRestore
         var storage = new NativeStorage(p.LazerDir);
         using (var realm = new RealmAccess(storage, "client.realm"))
         {
-            var live = new BeatmapImporter(storage, realm)
-                       .Import(new ImportTask(item.Path), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
-            if (live == null) throw new IOException($"無法重新匯入「{item.Name}」");
+            if (item.Skin) SkinSync.Import(storage, realm, item.Path, item.Name);
+            else
+            {
+                var live = new BeatmapImporter(storage, realm)
+                           .Import(new ImportTask(item.Path), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
+                if (live == null) throw new IOException($"無法重新匯入「{item.Name}」");
+            }
         }
         Directory.Delete(item.Path, true);
     }

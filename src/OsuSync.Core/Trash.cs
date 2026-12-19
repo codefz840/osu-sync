@@ -22,6 +22,14 @@ public class Trash(string root)
         else if (File.Exists(path)) File.Move(path, dest);
     }
 
+    /// <summary>Moves a file into this run's batch at <paramref name="relative"/>, e.g. a replaced skin file kept apart from whole skins.</summary>
+    public void Move(string path, string relative)
+    {
+        string dest = Path.Combine(Dir, batch, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Move(path, dest, overwrite: true);
+    }
+
     public const int KeepBackups = 5;
 
     /// <summary>Copies a database about to be rewritten to {Dir}/backup/{name}.{time}, keeping the newest <see cref="KeepBackups"/> per file.</summary>

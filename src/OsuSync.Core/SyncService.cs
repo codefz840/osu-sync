@@ -116,7 +116,14 @@ public sealed class SyncService : IDisposable
         }
         try
         {
-            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress);
+            Dictionary<string, bool> choices;
+            lock (skinChoices) choices = new(skinChoices);
+            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress, choices);
+            lock (skinChoices)
+            {
+                foreach (string k in choices.Keys) skinChoices.Remove(k); // saved in the state now
+                SkinConflicts = rep.SkinConflicts.Where(c => !skinChoices.ContainsKey(c.Folder)).ToList();
+            }
             Progress = null;
             if (warned && !rep.Interrupted) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。"); // an interrupted pass has its own notice
             // Our own writes shouldn't trigger another pass, but an interrupted one must get one even if the game closed before we saw it open.
@@ -143,6 +150,19 @@ public sealed class SyncService : IDisposable
     }
 
     string lastNotice = "", lastError = "";
+
+    readonly Dictionary<string, bool> skinChoices = new();
+
+    /// <summary>Skins that differed when first paired, from the last pass, without the ones the user has picked since.</summary>
+    public IReadOnlyList<SkinConflict> SkinConflicts { get; private set; } = [];
+
+    /// <summary>The user's picks (true: keep stable's version); applied by the next pass.</summary>
+    public void ChooseSkins(IReadOnlyDictionary<string, bool> picks)
+    {
+        lock (skinChoices) foreach (var (k, v) in picks) skinChoices[k] = v;
+        SkinConflicts = SkinConflicts.Where(c => !picks.ContainsKey(c.Folder)).ToList();
+        RequestSync();
+    }
 
     void failed(Exception e, string sig)
     {
@@ -219,16 +239,23 @@ public sealed class SyncService : IDisposable
 
     static string status(SyncReport rep)
     {
-        var waiting = new[] { (rep.PendingForLazer, "圖譜 {0} 個"), (rep.ScoresWaiting, "分數 {0} 筆"), (rep.CollectionsWaiting, "收藏夾 {0} 個") }
+        var waiting = new[] { (rep.PendingForLazer, "圖譜 {0} 個"), (rep.ScoresWaiting, "分數 {0} 筆"), (rep.CollectionsWaiting, "收藏夾 {0} 個"), (rep.SkinsWaiting, "skin {0} 個") }
             .Where(w => w.Item1 > 0).Select(w => string.Format(w.Item2, w.Item1)).ToList();
-        if (waiting.Count == 0) return $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
+        int undecided = rep.SkinConflicts.Count;
+        if (waiting.Count == 0)
+            return undecided > 0 ? $"⏳ {undecided} 個 skin 等你決定（{DateTime.Now:HH:mm}）：其他的圖譜、分數、收藏夾和 skin 都已同步" : $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
+        if (undecided > 0) waiting.Add($"另有 {undecided} 個 skin 等你決定");
         string who = rep.WaitsForLazer && rep.WaitsForStable ? "lazer 和 stable" : rep.WaitsForLazer ? "lazer" : "stable";
         // The status page shows the part before "：" as the headline and the counts under it.
         return $"⏳ 等 {who} 關閉後同步（{DateTime.Now:HH:mm}）：{string.Join(" · ", waiting)}";
     }
 
+    // shortcut: a skin folder's time changes when files are added, removed or saved via a temp file, not on an in-place overwrite;
+    // those are picked up by the next pass for any other reason (e.g. a game closing). Stat every skin file if that proves too slow.
     static string signature(SyncPaths p) => string.Join('|',
-        new[] { p.Realm, p.OsuDb, p.ScoresDb, p.CollectionDb, p.Songs, p.ReplayDir }.Select(f => (Directory.Exists(f) ? Directory.GetLastWriteTimeUtc(f) : File.GetLastWriteTimeUtc(f)).Ticks));
+        new[] { p.Realm, p.OsuDb, p.ScoresDb, p.CollectionDb, p.Songs, p.ReplayDir, p.Skins }
+            .Concat(Directory.Exists(p.Skins) ? Directory.EnumerateDirectories(p.Skins) : [])
+            .Select(f => (Directory.Exists(f) ? Directory.GetLastWriteTimeUtc(f) : File.GetLastWriteTimeUtc(f)).Ticks));
 
     public void Dispose() => timer.Dispose();
 }

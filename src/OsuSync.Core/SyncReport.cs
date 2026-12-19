@@ -11,7 +11,12 @@ public class SyncReport
     /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
     public int PendingForLazer;
     /// <summary>Scores and collections a running game kept from syncing this pass, and which game has to close for them.</summary>
-    public int ScoresWaiting, CollectionsWaiting;
+    public int ScoresWaiting, CollectionsWaiting, SkinsWaiting;
+    /// <summary>Skins changed in each game this pass (added, updated or moved to the trash).</summary>
+    public int SkinsToStable, SkinsToLazer;
+    public int SkinsChanged => SkinsToStable + SkinsToLazer;
+    /// <summary>Skins that differed when first paired and wait for the user to pick a side.</summary>
+    public readonly List<SkinConflict> SkinConflicts = new();
     public bool WaitsForLazer, WaitsForStable;
     /// <summary>A game was opened during the pass, so part of it waits for that game to close.</summary>
     public bool Interrupted;
@@ -76,6 +81,7 @@ public class SyncReport
         add(ScoresImported, "stable → lazer 分數 +{0}");
         add(ScoresSkippedMods, "{0} 筆 lazer 分數用了 stable 沒有的 mod，未同步");
         if (CollectionsChanged) parts.Add("收藏夾已合併");
+        add(SkinsChanged, "skin 變動 {0} 個");
         return parts.Count == 0 ? null : string.Join("、", parts);
     }
 
@@ -96,6 +102,7 @@ public record SyncPaths(string LazerDir, string StableDir, string DataDir)
     public string OsuDb => Path.Combine(StableDir, "osu!.db");
     public string ScoresDb => Path.Combine(StableDir, "scores.db");
     public string CollectionDb => Path.Combine(StableDir, "collection.db");
+    public string Skins => Path.Combine(StableDir, "Skins");
     /// <summary>
     /// One state per lazer + stable pair: what the tool did to one pair must never be applied to another (e.g. after the user
     /// points it at a different stable install, folder names would match the wrong maps).

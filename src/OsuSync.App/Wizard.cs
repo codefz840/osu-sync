@@ -250,20 +250,21 @@ public class Wizard : Window
         public readonly TextBlock Count = new() { FontSize = 34, Height = 46, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         public readonly TextBlock Caption = new() { FontSize = 13, Foreground = B(Fg), HorizontalAlignment = HorizontalAlignment.Center };
         public readonly TextBlock From = new() { FontSize = 12, Foreground = B(Dim), HorizontalAlignment = HorizontalAlignment.Center };
-        public readonly TextBlock Scores = value(), Collections = value();
+        public readonly TextBlock Scores = value(), Collections = value(), Skins = value();
         public readonly TextBlock Space = new() { FontSize = 12, Foreground = B(Dim), HorizontalAlignment = HorizontalAlignment.Center };
         public Border Card = null!;
 
         static TextBlock value() => new() { FontSize = 13, FontWeight = FontWeight.SemiBold };
 
-        public void Set(string count, string scores, string cols, bool counting)
+        public void Set(string count, string scores, string cols, string skins, bool counting)
         {
+            Skins.Text = counting ? "···" : skins;
             Count.Text = counting ? "···" : count;
             Count.Foreground = B(counting ? Raised : Fg);
             Caption.Text = counting ? "計算中" : "個圖譜會加進來";
             Scores.Text = counting ? "···" : scores;
             Collections.Text = counting ? "···" : cols;
-            Scores.Foreground = Collections.Foreground = B(counting ? Raised : Fg);
+            Scores.Foreground = Collections.Foreground = Skins.Foreground = B(counting ? Raised : Fg);
         }
     }
 
@@ -288,7 +289,7 @@ public class Wizard : Window
                 {
                     new TextBlock { Text = game, FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(accent), HorizontalAlignment = HorizontalAlignment.Center },
                     s.Count, s.Caption, s.From, line(),
-                    kv("成績", s.Scores), kv("收藏夾", s.Collections), line(),
+                    kv("成績", s.Scores), kv("收藏夾", s.Collections), kv("skin", s.Skins), line(),
                     s.Space,
                 }
             }
@@ -338,6 +339,14 @@ public class Wizard : Window
         var back = new Button { Content = "‹ 改資料夾", FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
         back.Click += (_, _) => showFolders();
         var start = big("開始同步");
+        void go(FirstSyncPreview f)
+        {
+            started = f;
+            startedAt = DateTime.UtcNow;
+            freeBefore = freeSpace();
+            service.ConfirmFirstSync();
+            show(3, progress(out var t), t);
+        }
         start.Click += (_, _) =>
         {
             if (service.FirstSync is not { } f || f.PairId != pair) return;
@@ -346,11 +355,9 @@ public class Wizard : Window
                 service.RecountFirstSync(); // after the user freed space
                 return;
             }
-            started = f;
-            startedAt = DateTime.UtcNow;
-            freeBefore = freeSpace();
-            service.ConfirmFirstSync();
-            show(3, progress(out var t), t);
+            if (f.SkinConflicts is not { Count: > 0 } skins) go(f);
+            // Picks go in before the confirmation, so the first pass already applies them.
+            else show(2, SkinChooser.Build(skins, picks => { service.ChooseSkins(picks); go(f); }, () => go(f)));
         };
 
         tick = () =>
@@ -359,8 +366,9 @@ public class Wizard : Window
             bool counting = f?.PairId != pair;
             bar.IsVisible = counting;
             info.IsVisible = !counting && f!.CanLink;
-            stable.Set(f?.ToStable.ToString("N0") ?? "", f?.ScoresToStable is { } a ? $"+{a:N0} 筆" : "", f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : "", counting);
-            lazer.Set(f?.ToLazer.ToString("N0") ?? "", f?.ScoresToLazer is { } b ? $"+{b:N0} 筆" : "", f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : "", counting);
+            // Skins only lazer has stay there (the user's choice), so stable gains none on the first sync.
+            stable.Set(f?.ToStable.ToString("N0") ?? "", f?.ScoresToStable is { } a ? $"+{a:N0} 筆" : "", f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : "", "—", counting);
+            lazer.Set(f?.ToLazer.ToString("N0") ?? "", f?.ScoresToLazer is { } b ? $"+{b:N0} 筆" : "", f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : "", $"+{f?.SkinsToLazer ?? 0} 個", counting);
             warning.Foreground = B(Dim);
             if (counting)
             {
@@ -376,7 +384,7 @@ public class Wizard : Window
             }
 
             heading.Text = "準備好了";
-            subtitle.Text = $"按下「開始同步」後，會把 lazer 的 {f!.ToStable:N0} 個圖譜加進 stable、stable 的 {f.ToLazer:N0} 個加進 lazer，再把兩邊的成績和收藏夾互相補齊。";
+            subtitle.Text = $"按下「開始同步」後，會把 lazer 的 {f!.ToStable:N0} 個圖譜加進 stable、stable 的 {f.ToLazer:N0} 個加進 lazer，再把兩邊的成績、收藏夾和 skin 互相補齊。";
             const long headroom = 1L << 30;
             string space(long bytes, long free) => f.CanLink ? $"大小 {MainWindow.gb(bytes)} · 硬碟剩 {MainWindow.gb(free)}" : $"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}";
             stable.Space.Text = space(f.BytesToStable, f.FreeStable);
@@ -470,7 +478,7 @@ public class Wizard : Window
         if (page is 2 or 3) show(4, done(rep));
     });
 
-    static Border result(string game, Color accent, string maps, string scores, string collections) => new()
+    static Border result(string game, Color accent, string maps, string scores, string collections, string skins) => new()
     {
         Background = B(Surface),
         CornerRadius = new CornerRadius(12),
@@ -486,6 +494,7 @@ public class Wizard : Window
                 kv("圖譜", new TextBlock { Text = maps, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
                 kv("成績", new TextBlock { Text = scores, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
                 kv("收藏夾", new TextBlock { Text = collections, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
+                kv("skin", new TextBlock { Text = skins, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
             }
         }
     };
@@ -499,7 +508,7 @@ public class Wizard : Window
             Child = new TextBlock { Text = "✓", FontSize = 34, Foreground = B(Green), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         var stack = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { check } };
-        bool changed = rep.SetsLinked + rep.SetsFed + rep.SetsImported + rep.ScoresAdded + rep.ScoresImported > 0 || rep.Collections is { LazerChanged: true } or { StableChanged: true };
+        bool changed = rep.SetsLinked + rep.SetsFed + rep.SetsImported + rep.ScoresAdded + rep.ScoresImported + rep.SkinsChanged > 0 || rep.Collections is { LazerChanged: true } or { StableChanged: true };
         if (!changed && rep.Notices.Count == 0)
         {
             stack.Children.Add(title("兩邊已經同步好了"));
@@ -515,8 +524,8 @@ public class Wizard : Window
             }
             var c = rep.Collections;
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,20,*"), Margin = new Thickness(0, 4, 0, 0) };
-            var l = result("osu!stable", Blue, $"+{rep.SetsLinked + rep.SetsFed:N0}", $"+{rep.ScoresAdded:N0} 筆", c == null ? "—" : cols(c.StableNew, c.StableUpdated));
-            var r = result("osu!lazer", Pink, $"+{rep.SetsImported:N0}", $"+{rep.ScoresImported:N0} 筆", c == null ? "—" : cols(c.LazerNew, c.LazerUpdated));
+            var l = result("osu!stable", Blue, $"+{rep.SetsLinked + rep.SetsFed:N0}", $"+{rep.ScoresAdded:N0} 筆", c == null ? "—" : cols(c.StableNew, c.StableUpdated), $"{rep.SkinsToStable} 個有變動");
+            var r = result("osu!lazer", Pink, $"+{rep.SetsImported:N0}", $"+{rep.ScoresImported:N0} 筆", c == null ? "—" : cols(c.LazerNew, c.LazerUpdated), $"{rep.SkinsToLazer} 個有變動");
             Grid.SetColumn(r, 2);
             grid.Children.Add(l);
             grid.Children.Add(r);
