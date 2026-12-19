@@ -78,7 +78,8 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
                 if (md5s.All(lazerMd5.Contains))
                 {
                     // lazer imported what we handed it: that set is the tool's, and stable's copy gets deduplicated.
-                    var id = lazerSetByMd5[md5s[0]];
+                    // The set holding all of them: a fed update can share unchanged difficulties with lazer's older version.
+                    var id = lazerSets.Where(s => md5s.All(m => s.Beatmaps.Any(b => b.MD5Hash == m))).MaxBy(s => s.DateAdded)?.ID ?? lazerSetByMd5[md5s[0]];
                     st.StableFoldersInLazer[folder] = id;
                     st.KnownLazerSets.Add(id);
                     st.DedupePending[folder] = id;
@@ -91,7 +92,10 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
             // Same online set ID in lazer = another version of the same map: importing it makes lazer replace its own version.
             if (!firstScan && setId > 0 && lazerBySetId.TryGetValue(setId, out var older) && !md5s.All(lazerMd5.Contains))
+            {
                 plan.UpdateSets.Add((folder, older.ID));
+                plan.FolderMd5s[folder] = md5s;
+            }
             else if (md5s.Any(lazerMd5.Contains) || (setId > 0 && lazerBySetId.ContainsKey(setId)))
                 st.KnownStableFolders.Add(folder);
             else
@@ -132,14 +136,16 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
     /// <summary>
     /// lazer is running: hand new stable folders to it as .osz so they show up at once (claimed by the next <see cref="Plan"/>).
-    /// Returns how many are left waiting for lazer to close (updates always wait: lazer's own update path keeps scores).
+    /// Updates too, by the user's choice: shown at once, but lazer imports them as another set next to the old version (whose scores stay there).
+    /// Returns how many are left waiting for lazer to close.
     /// </summary>
     public int FeedLazer(StableToLazerPlan plan, Func<string, bool>? feedLazer)
     {
+        var folders = plan.ImportFolders.Concat(plan.UpdateSets.Select(u => u.Folder)).ToList();
         int fed = 0;
-        if (feedLazer != null && plan.ImportFolders.Count <= GameFeeder.MaxPerPass)
+        if (feedLazer != null && folders.Count <= GameFeeder.MaxPerPass)
         {
-            foreach (string folder in plan.ImportFolders)
+            foreach (string folder in folders)
             {
                 string dir = Path.Combine(p.Songs, folder);
                 string osz = Path.Combine(p.DataDir, "feed", folder + ".osz");
@@ -155,7 +161,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
                 fed++;
             }
         }
-        return plan.ImportFolders.Count - fed + plan.UpdateSets.Count;
+        return folders.Count - fed;
     }
 
     /// <summary>

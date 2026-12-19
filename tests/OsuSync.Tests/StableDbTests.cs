@@ -234,3 +234,35 @@ public class RunningFolderTests
     public void StableFolderComesFromWinesZDrivePath(string cmdline, string? expected) =>
         Assert.Equal(expected, OsuSync.Core.GameDetector.StableFolderFromCmdline(cmdline));
 }
+
+public class FeedLazerTests
+{
+    [Fact]
+    public void UpdatesAreFedToRunningLazerToo()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var p = new OsuSync.Core.SyncPaths(Path.Combine(root, "lazer"), Path.Combine(root, "stable"), Path.Combine(root, "data"));
+            foreach (string f in new[] { "new map", "new version" })
+            {
+                Directory.CreateDirectory(Path.Combine(p.Songs, f));
+                File.WriteAllText(Path.Combine(p.Songs, f, "a.osu"), f);
+            }
+            var st = new OsuSync.Core.SyncState();
+            var plan = new OsuSync.Core.StableToLazerPlan();
+            plan.ImportFolders.Add("new map");
+            plan.FolderMd5s["new map"] = ["m1"];
+            plan.UpdateSets.Add(("new version", Guid.NewGuid()));
+            plan.FolderMd5s["new version"] = ["m2"];
+            var handed = new List<string>();
+
+            int pending = new OsuSync.Core.StableToLazer(p, st, new OsuSync.Core.SyncReport()).FeedLazer(plan, osz => { handed.Add(Path.GetFileNameWithoutExtension(osz)); return true; });
+
+            Assert.Equal(0, pending);
+            Assert.Equal(["new map", "new version"], handed);
+            Assert.Equal(["m2"], st.FedToLazer["new version"]);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+}
