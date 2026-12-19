@@ -64,6 +64,10 @@ public sealed class SyncService : IDisposable
     void check()
     {
         var cfg = config();
+        // Before the folders are set too: the window shows which games run, and starting one fills its folder in.
+        var games = GameDetector.Detect(cfg.StableDir);
+        bool gameClosed = (Games.Lazer && !games.Lazer) || (Games.Stable && !games.Stable);
+        Games = games;
         if (!cfg.Ready)
         {
             // Only a confirmed setup that lost its folders is a stop worth a notification (e.g. a drive not mounted yet).
@@ -73,9 +77,6 @@ public sealed class SyncService : IDisposable
         }
 
         var p = cfg.Paths;
-        var games = GameDetector.Detect(p.StableDir);
-        bool gameClosed = (Games.Lazer && !games.Lazer) || (Games.Stable && !games.Stable);
-        Games = games;
 
         string sig = signature(p);
         if (sig != lastSeen)

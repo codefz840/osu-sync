@@ -21,6 +21,7 @@ public class MainWindow : Window
     readonly AppConfig config;
     readonly SyncService service;
     readonly Action? quit;
+    Action autofill = () => { };
 
     readonly TextBlock stateGlyph = new() { FontSize = 22, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     readonly Border stateBadge = new() { Width = 46, Height = 46, CornerRadius = new CornerRadius(23), VerticalAlignment = VerticalAlignment.Top };
@@ -82,6 +83,7 @@ public class MainWindow : Window
         {
             updateGames(); // the running-game chips double as the reason some things wait, and update live rather than per pass
             updateFirstSync();
+            autofill();
             return true;
         }, TimeSpan.FromSeconds(1));
     }
@@ -374,24 +376,41 @@ public class MainWindow : Window
         var lazerErr = errorText();
         var stableErr = errorText();
         var msg = Muted();
-        var welcome = Card(Text("第一次使用：請確認下面兩個資料夾是你正在使用的 osu!lazer 和 osu!stable。工具已自動找到，不對的話按「瀏覽…」修改。"), Pink);
+        var welcome = Card(Text("第一次使用：請確認下面兩個資料夾是你正在使用的 osu!lazer 和 osu!stable。工具已自動找到；不知道在哪裡的話，打開遊戲，這裡會自動填入。不對的話按「瀏覽…」修改。"), Pink);
         welcome.IsVisible = !config.Confirmed;
         var save = Btn(config.Confirmed ? "儲存" : "確認", accent: true);
+
+        bool lazerOk() => File.Exists(Path.Combine(lazer.Text ?? "", "client.realm"));
+        bool stableOk() => File.Exists(Path.Combine(stable.Text ?? "", "osu!.db"));
 
         // Checked as the user types, so a wrong folder is explained next to it before anything is saved.
         void validate()
         {
-            bool lazerOk = File.Exists(Path.Combine(lazer.Text ?? "", "client.realm"));
-            bool stableOk = File.Exists(Path.Combine(stable.Text ?? "", "osu!.db"));
-            lazerErr.Text = lazerOk ? "" : "這個資料夾裡找不到 osu!lazer 的資料";
-            stableErr.Text = stableOk ? "" : "這個資料夾裡找不到 osu!stable 的資料";
-            lazerErr.IsVisible = !lazerOk;
-            stableErr.IsVisible = !stableOk;
-            save.IsEnabled = lazerOk && stableOk;
+            bool l = lazerOk(), s = stableOk();
+            lazerErr.Text = l ? "" : "這個資料夾裡找不到 osu!lazer 的資料。不知道在哪裡的話，打開 osu!lazer，這裡會自動填入";
+            stableErr.Text = s ? "" : "這個資料夾裡找不到 osu!stable 的資料。不知道在哪裡的話，打開 osu!stable，這裡會自動填入";
+            lazerErr.IsVisible = !l;
+            stableErr.IsVisible = !s;
+            save.IsEnabled = l && s;
         }
+
         lazer.TextChanged += (_, _) => validate();
         stable.TextChanged += (_, _) => validate();
         validate();
+
+        // A running game's own folder wins over the guess until the user confirms; a field the user typed in or browsed is theirs.
+        string lazerAuto = config.LazerDir, stableAuto = config.StableDir; // what the tool filled in: any other text came from the user
+        autofill = () =>
+        {
+            bool wantLazer = lazer.Text == lazerAuto && !lazer.IsFocused && (!config.Confirmed || !lazerOk());
+            bool wantStable = stable.Text == stableAuto && !stable.IsFocused && (!config.Confirmed || !stableOk());
+            if (!wantLazer && !wantStable) return;
+            var (l, s) = GameDetector.RunningFolders();
+            var found = new List<string>();
+            if (wantLazer && l != null && l != lazer.Text) { lazer.Text = lazerAuto = l; found.Add("osu!lazer"); }
+            if (wantStable && s != null && s != stable.Text) { stable.Text = stableAuto = s; found.Add("osu!stable"); }
+            if (found.Count > 0) msg.Text = $"已從執行中的 {string.Join(" 和 ", found)} 找到資料夾";
+        };
 
         var rescan = Btn("重新掃描");
         var spaceCard = Card(Row(Muted("stable 原有的圖譜裡和 lazer 重複的檔案，可以換成連結來省空間"), rescan));

@@ -223,3 +223,14 @@ public class ShareTests
         Assert.Equal(kind != OsuSync.Core.LinkKind.Copy, OsuSync.Core.Linker.Shares(a, linked));
     }
 }
+
+public class RunningFolderTests
+{
+    [Theory]
+    [InlineData("Z:\\home\\me\\osu!\\osu!.exe\0", "/home/me/osu!")]
+    [InlineData("/usr/bin/wine\0Z:\\home\\me\\games\\osu!\\OSU!.EXE\0-devserver\0", "/home/me/games/osu!")]
+    [InlineData("C:\\osu!\\osu!.exe\0", null)] // another Wine drive: left to the working directory
+    [InlineData("/usr/bin/osu-lazer\0", null)]
+    public void StableFolderComesFromWinesZDrivePath(string cmdline, string? expected) =>
+        Assert.Equal(expected, OsuSync.Core.GameDetector.StableFolderFromCmdline(cmdline));
+}

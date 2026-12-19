@@ -40,8 +40,10 @@ public class AppConfig
     public static AppConfig Load()
     {
         var c = File.Exists(path) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path)) ?? new() : new();
-        if (c.LazerDir == "") c.LazerDir = guessLazer();
-        if (c.StableDir == "") c.StableDir = guessStable(c.LazerDir);
+        // A running game knows where its data is: that beats any guess.
+        var running = c.LazerDir == "" || c.StableDir == "" ? GameDetector.RunningFolders() : default;
+        if (c.LazerDir == "") c.LazerDir = running.Lazer ?? guessLazer();
+        if (c.StableDir == "") c.StableDir = running.Stable ?? guessStable(c.LazerDir);
         return c;
     }
 
