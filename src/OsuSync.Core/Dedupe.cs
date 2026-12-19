@@ -4,12 +4,13 @@ using osu.Game.Models;
 namespace OsuSync.Core;
 
 /// <summary>
-/// Finds files in stable's own Songs folders whose content lazer already stores, and replaces them with links to lazer's copy.
+/// Finds files in stable's own Songs folders and its Skins whose content lazer already stores, and replaces them with links to lazer's copy.
 /// .osu files are left alone: stable's editor may rewrite them in place, and these folders aren't covered by the tool's edit detection.
+/// Skin files are edited in place too, so they are only taken where a reflink works (an in-place edit then splits the copies).
 /// </summary>
 public static class Dedupe
 {
-    public record Candidate(string StablePath, string LazerBlob, long Size);
+    public record Candidate(string StablePath, string LazerBlob, long Size, bool Skin = false);
 
     public static List<Candidate> Scan(SyncPaths p, IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
     {
@@ -20,12 +21,17 @@ public static class Dedupe
         using (var lz = LazerSnapshot.Open(p.LazerDir, p.DataDir))
             lazerHashes = lz.Realm.All<RealmFile>().ToList().Select(f => f.Hash).ToHashSet();
 
-        var files = Directory.EnumerateDirectories(p.Songs)
+        var songs = Directory.EnumerateDirectories(p.Songs)
                              .Where(d => !ours.Contains(Path.GetFileName(d)))
                              .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
                              .Where(f => !f.EndsWith(".osu", StringComparison.OrdinalIgnoreCase))
-                             .Where(f => new FileInfo(f).Length >= 4096) // under a block linking saves nothing (btrfs even keeps such files inline, unshareable)
-                             .ToList();
+                             .Select(f => (Path: f, Skin: false));
+        var skins = Directory.Exists(p.Skins) && SyncEngine.CanLink(p.LazerDir, p.StableDir, reflinkOnly: true)
+            ? Directory.EnumerateFiles(p.Skins, "*", SearchOption.AllDirectories).Select(f => (Path: f, Skin: true))
+            : [];
+        var files = songs.Concat(skins)
+                         .Where(f => new FileInfo(f.Path).Length >= 4096) // under a block linking saves nothing (btrfs even keeps such files inline, unshareable)
+                         .ToList();
 
         var result = new List<Candidate>();
         for (int i = 0; i < files.Count; i++)
@@ -33,12 +39,13 @@ public static class Dedupe
             ct.ThrowIfCancellationRequested();
             progress?.Report((i, files.Count));
             string hash;
-            using (var fs = File.OpenRead(files[i])) hash = Convert.ToHexStringLower(SHA256.HashData(fs));
+            var (path, skin) = files[i];
+            using (var fs = File.OpenRead(path)) hash = Convert.ToHexStringLower(SHA256.HashData(fs));
             if (!lazerHashes.Contains(hash)) continue;
 
             string blob = LazerSnapshot.BlobPath(p.LazerDir, hash);
-            if (File.Exists(blob) && !Linker.Shares(blob, files[i]) && Linker.LinkCount(blob) < Linker.MaxLinks)
-                result.Add(new Candidate(files[i], blob, new FileInfo(files[i]).Length));
+            if (File.Exists(blob) && !Linker.Shares(blob, path) && Linker.LinkCount(blob) < Linker.MaxLinks)
+                result.Add(new Candidate(path, blob, new FileInfo(path).Length, skin));
         }
         progress?.Report((files.Count, files.Count));
         return result;
@@ -61,7 +68,7 @@ public static class Dedupe
         {
             string tmp = c.StablePath + ".osusync-tmp";
             if (File.Exists(tmp)) File.Delete(tmp);
-            if (linker.Link(c.LazerBlob, tmp) == LinkKind.Copy)
+            if (linker.Link(c.LazerBlob, tmp, allowHardlink: !c.Skin) == LinkKind.Copy)
             {
                 File.Delete(tmp); // no space saved by a copy
                 continue;

@@ -251,6 +251,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
                         u.Pair.Files.Remove(c.Key);
                         continue;
                     }
+                    intoStore(storage, u.Stable[c.Key].Path, u.Stable[c.Key].Hash);
                     using (var fs = File.OpenRead(u.Stable[c.Key].Path))
                     {
                         if (usage != null) files.ReplaceFile(usage, fs, r);
@@ -295,12 +296,23 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
             var skin = r.Add(new SkinInfo(name, config?.SkinInfo.Creator ?? "", legacy));
             foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
             {
+                using (var h = File.OpenRead(f)) intoStore(storage, f, Convert.ToHexStringLower(SHA256.HashData(h)));
                 using var fs = File.OpenRead(f);
                 files.AddFile(skin, fs, Path.GetRelativePath(dir, f).Replace('\\', '/'), r);
             }
             skin.Hash = hasher.ComputeHash(skin);
             return skin.ID;
         });
+    }
+
+    /// <summary>
+    /// Places a stable file in lazer's store as a reflink before lazer's AddFile, which keeps a stored file whose content checks out
+    /// instead of copying it. No hardlink: an in-place edit in stable would change lazer's copy. Without reflinks lazer copies, as before.
+    /// </summary>
+    static void intoStore(Storage storage, string file, string hash)
+    {
+        string blob = LazerSnapshot.BlobPath(storage.GetFullPath("."), hash);
+        if (!File.Exists(blob)) new Linker().Link(file, blob, allowHardlink: false);
     }
 
     static string key(string relative) => relative.Replace('\\', '/').ToLowerInvariant();

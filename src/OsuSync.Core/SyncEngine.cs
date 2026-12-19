@@ -54,14 +54,16 @@ public class SyncEngine(SyncPaths p)
     }
 
     /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
-    public static bool CanLink(string lazerDir, string stableDir)
+    /// <param name="reflinkOnly">Only reflinks count (for files a game may edit in place, which must never be hardlinked).</param>
+    public static bool CanLink(string lazerDir, string stableDir, bool reflinkOnly = false)
     {
         string src = Path.Combine(lazerDir, ".osu-sync-linktest"), dst = Path.Combine(stableDir, ".osu-sync-linktest");
         try
         {
             File.Delete(dst);
             File.WriteAllText(src, "x");
-            return new Linker().Link(src, dst) != LinkKind.Copy;
+            var kind = new Linker().Link(src, dst, allowHardlink: !reflinkOnly);
+            return reflinkOnly ? kind == LinkKind.Reflink : kind != LinkKind.Copy;
         }
         finally
         {

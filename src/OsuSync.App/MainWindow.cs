@@ -355,7 +355,7 @@ public class MainWindow : Window
         }
     }
 
-    void offerScan() => spaceStep(L.T("stable 原有的圖譜裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）", "stable 原有的谱面里，可能有不少文件和 lazer 重复。要扫描看看能省多少空间吗？（约需几分钟）", "stable's existing maps may share many files with lazer. Scan to see how much space can be saved? (takes a few minutes)"),
+    void offerScan() => spaceStep(L.T("stable 原有的圖譜和 skin 裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）", "stable 原有的谱面和 skin 里，可能有不少文件和 lazer 重复。要扫描看看能省多少空间吗？（约需几分钟）", "stable's existing maps and skins may share many files with lazer. Scan to see how much space can be saved? (takes a few minutes)"),
         (L.T("掃描", "扫描", "Scan"), () => _ = scan()), (L.T("不用了", "不用了", "No thanks"), closeOffer));
 
     void closeOffer()
@@ -376,8 +376,13 @@ public class MainWindow : Window
             if (found.Count == 0)
                 spaceStep(L.T("沒有找到可以釋放的空間：stable 的檔案都沒有和 lazer 重複。", "没有找到可以释放的空间：stable 的文件都没有和 lazer 重复。", "No space to free: none of stable's files duplicate lazer's."), (L.T("關閉", "关闭", "Close"), closeOffer));
             else
-                spaceStep(L.T($"可以釋放 {gb(found.Sum(c => c.Size))}（{found.Count} 個檔案和 lazer 完全相同）。釋放後檔案內容不變，只是兩邊共用同一份。", $"可以释放 {gb(found.Sum(c => c.Size))}（{found.Count} 个文件和 lazer 完全相同）。释放后文件内容不变，只是两边共用同一份。", $"{gb(found.Sum(c => c.Size))} can be freed ({found.Count} files identical to lazer's). The files stay the same, both sides just share one copy."),
+            {
+                string maps = gb(found.Where(c => !c.Skin).Sum(c => c.Size)), skins = gb(found.Where(c => c.Skin).Sum(c => c.Size));
+                spaceStep(L.T($"可以釋放 {gb(found.Sum(c => c.Size))}（圖譜 {maps}、skin {skins}，共 {found.Count} 個檔案和 lazer 完全相同）。釋放後檔案內容不變，只是兩邊共用同一份。",
+                              $"可以释放 {gb(found.Sum(c => c.Size))}（谱面 {maps}、skin {skins}，共 {found.Count} 个文件和 lazer 完全相同）。释放后文件内容不变，只是两边共用同一份。",
+                              $"{gb(found.Sum(c => c.Size))} can be freed (maps {maps}, skins {skins}: {found.Count} files identical to lazer's). The files stay the same, both sides just share one copy."),
                     (L.T("釋放空間", "释放空间", "Free space"), () => _ = free(found)), (L.T("不用了", "不用了", "No thanks"), closeOffer));
+            }
         }
         catch (Exception e) { spaceStep(L.T($"掃描失敗：{e.Message}", $"扫描失败：{e.Message}", $"Scan failed: {e.Message}"), (L.T("再試一次", "再试一次", "Try again"), () => _ = scan()), (L.T("不用了", "不用了", "No thanks"), closeOffer)); }
         scanning = false;
@@ -442,7 +447,7 @@ public class MainWindow : Window
         };
 
         var rescan = Btn(L.T("重新掃描", "重新扫描", "Scan again"));
-        var spaceCard = Card(Row(Muted(L.T("stable 原有的圖譜裡和 lazer 重複的檔案，可以換成連結來省空間", "stable 原有的谱面里和 lazer 重复的文件，可以换成链接来省空间", "Files in stable's existing maps that duplicate lazer's can be replaced with links to save space")), rescan));
+        var spaceCard = Card(Row(Muted(L.T("stable 原有的圖譜和 skin 裡和 lazer 重複的檔案，可以換成連結來省空間", "stable 原有的谱面和 skin 里和 lazer 重复的文件，可以换成链接来省空间", "Files in stable's existing maps and skins that duplicate lazer's can be replaced with links to save space")), rescan));
         var spaceHeading = Heading(L.T("空間", "空间", "Space"));
         spaceCard.IsVisible = spaceHeading.IsVisible = config.Confirmed; // nothing to scan against before the first sync
         rescan.Click += (_, _) =>
