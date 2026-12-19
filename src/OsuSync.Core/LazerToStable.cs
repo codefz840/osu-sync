@@ -26,7 +26,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         // Deletions first, so an updated map (new set ID, same folder name) can take the old folder's place.
         var gone = st.LazerSetsInStable.Where(kv => !live.Contains(kv.Key)).ToList();
         if (gone.Count > 20 && gone.Count > st.LazerSetsInStable.Count * max_delete_share)
-            rep.Event($"⚠ lazer 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 stable 裡對應的圖譜");
+            rep.Event(L.T($"⚠ lazer 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 stable 裡對應的圖譜", $"⚠ lazer 一次少了 {gone.Count} 个已同步的谱面，数量异常，这次先不删除 stable 里对应的谱面", $"⚠ {gone.Count} synced maps vanished from lazer at once, which looks wrong; their copies in stable are kept this time"));
         else
         {
             foreach (var (id, (folder, _)) in gone)
@@ -35,7 +35,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 st.LazerSetsInStable.Remove(id);
                 st.StaleOsuDbFolders.Add(folder);
                 rep.SetsRemoved++;
-                rep.SetEvent("[stable] 移到回收區（lazer 已刪除）", folder);
+                rep.SetEvent(L.T("[stable] 移到回收區（lazer 已刪除）", "[stable] 移到回收站（lazer 已删除）", "[stable] Moved to trash (deleted in lazer)"), folder);
             }
         }
 
@@ -47,7 +47,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             st.LazerSetsInStable.Remove(set.ID);
             st.StaleOsuDbFolders.Add(synced.Folder);
             st.KnownLazerSets.Add(set.ID);
-            rep.SetEvent("[stable] 移到回收區（stable 自己已有相同的圖）", synced.Folder);
+            rep.SetEvent(L.T("[stable] 移到回收區（stable 自己已有相同的圖）", "[stable] 移到回收站（stable 自己已有相同的图）", "[stable] Moved to trash (stable already has the same map)"), synced.Folder);
         }
 
         detectEditedOsuFiles(sets);
@@ -59,7 +59,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         int done = 0;
         foreach (var (set, folder) in toAdd)
         {
-            rep.Progress?.Invoke("lazer → stable 新增圖譜", done++, toAdd.Count);
+            rep.Progress?.Invoke(L.T("lazer → stable 新增圖譜", "lazer → stable 添加谱面", "lazer → stable adding maps"), done++, toAdd.Count);
             if (feed && feedOne(set, folder, feedStable!)) continue;
             feed = false; // stable didn't take it: link this and the rest
 
@@ -74,13 +74,13 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
             st.LazerSetsInStable[set.ID] = new SyncedSet(folder, linkedAt);
             rep.SetsLinked++;
-            rep.SetEvent("[lazer → stable] 新增", folder);
+            rep.SetEvent(L.T("[lazer → stable] 新增", "[lazer → stable] 添加", "[lazer → stable] Added"), folder);
             if (stableRunning) linkedWhileRunning++;
         }
 
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
         if (linkedWhileRunning > 0)
-            rep.Notice($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現");
+            rep.Notice(L.T($"已把 {linkedWhileRunning} 個 lazer 新圖譜放進 stable。stable 執行中：在選歌畫面按 F5（或重開 stable）就會出現", $"已把 {linkedWhileRunning} 个 lazer 新谱面放进 stable。stable 运行中：在选歌画面按 F5（或重开 stable）就会出现", $"Put {linkedWhileRunning} new lazer maps into stable. stable is running: press F5 in song select (or restart stable) to see them"));
     }
 
     /// <summary>The files of each lazer set the next pass would add to stable. Reads only (marks state the caller doesn't save).</summary>
@@ -116,7 +116,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             string folder = FolderName(set);
             if (Directory.Exists(Path.Combine(p.Songs, folder)))
             {
-                rep.Add($"跳過（stable 已有同名資料夾）：{folder}");
+                rep.Add(L.T($"跳過（stable 已有同名資料夾）：{folder}", $"跳过（stable 已有同名文件夹）：{folder}", $"Skipped (stable already has a folder with this name): {folder}"));
                 continue;
             }
             toAdd.Add((set, folder));
@@ -138,8 +138,8 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         }
         st.FedToStable[set.ID] = folder;
         rep.SetsFed++;
-        rep.Add($"已用 .osz 交給執行中的 stable：{folder}");
-        rep.SetEvent("[lazer → stable] 新增", folder);
+        rep.Add(L.T($"已用 .osz 交給執行中的 stable：{folder}", $"已用 .osz 交给运行中的 stable：{folder}", $"Handed to the running stable as .osz: {folder}"));
+        rep.SetEvent(L.T("[lazer → stable] 新增", "[lazer → stable] 添加", "[lazer → stable] Added"), folder);
         return true;
     }
 
@@ -185,7 +185,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                     candidates.Add(new Dedupe.Candidate(path, blob, new FileInfo(path).Length));
                 }
                 long saved = Dedupe.Swap(rep.Linker, candidates);
-                if (saved > 0) rep.Add($"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）");
+                if (saved > 0) rep.Add(L.T($"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）", $"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）", $"Deduplicated: {folder} (saved {saved / 1048576.0:0.0} MB)"));
             }
             st.DedupePending.Remove(folder);
         }
@@ -213,7 +213,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 File.Copy(file.FullName, tmp);
                 File.Move(tmp, file.FullName, overwrite: true); // replaces the link with an independent copy
                 synced.Detached.Add(f.Filename);
-                rep.Notice($"⚠ 你在 stable 編輯器改了「{synced.Folder}」的 {f.Filename}，lazer 裡同一張圖也被改到了。stable 保留你改的版本；lazer 那邊請重新下載這張圖");
+                rep.Notice(L.T($"⚠ 你在 stable 編輯器改了「{synced.Folder}」的 {f.Filename}，lazer 裡同一張圖也被改到了。stable 保留你改的版本；lazer 那邊請重新下載這張圖", $"⚠ 你在 stable 编辑器改了“{synced.Folder}”的 {f.Filename}，lazer 里同一张图也被改到了。stable 保留你改的版本；lazer 那边请重新下载这张图", $"⚠ You edited {f.Filename} of \"{synced.Folder}\" in the stable editor, which changed the same map in lazer too. stable keeps your edit; please download the map again in lazer"));
             }
         }
     }
@@ -249,7 +249,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         {
             trash.Backup(p.OsuDb);
             OsuDb.Patch(p.OsuDb, m => stale.Contains(m.Folder), add, Directory.GetDirectories(p.Songs).Length);
-            rep.Add($"已寫入 osu!.db：新增 {add.Count} 個難度{(stale.Count > 0 ? $"，移除 {stale.Count} 個資料夾" : "")}，stable 開啟後不用按 F5");
+            rep.Add(L.T($"已寫入 osu!.db：新增 {add.Count} 個難度{(stale.Count > 0 ? $"，移除 {stale.Count} 個資料夾" : "")}，stable 開啟後不用按 F5", $"已写入 osu!.db：添加 {add.Count} 个难度{(stale.Count > 0 ? $"，移除 {stale.Count} 个文件夹" : "")}，stable 打开后不用按 F5", $"Wrote osu!.db: added {add.Count} difficulties{(stale.Count > 0 ? $", removed {stale.Count} folders" : "")}; no F5 needed when stable opens"));
         }
         st.StaleOsuDbFolders.Clear();
     }

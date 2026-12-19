@@ -44,7 +44,7 @@ public class SyncReport
     public void SetEvent(string head, string name)
     {
         setEvents.Add((head, name));
-        Add($"{head}：{name}");
+        Add(head + L.T("：", "：", ": ") + name);
     }
 
     const int max_listed = 30;
@@ -55,8 +55,8 @@ public class SyncReport
         var lines = new List<string>();
         foreach (var g in setEvents.GroupBy(e => e.Head))
         {
-            if (g.Count() > max_listed) lines.Add($"{g.Key} {g.Count()} 個圖譜");
-            else lines.AddRange(g.Select(e => $"{g.Key}：{e.Name}"));
+            if (g.Count() > max_listed) lines.Add(L.T($"{g.Key} {g.Count()} 個圖譜", $"{g.Key} {g.Count()} 个谱面", $"{g.Key} {g.Count()} maps"));
+            else lines.AddRange(g.Select(e => g.Key + L.T("：", "：", ": ") + e.Name));
         }
         Events.InsertRange(0, lines);
         setEvents.Clear();
@@ -72,17 +72,17 @@ public class SyncReport
     {
         var parts = new List<string>();
         void add(int n, string text) { if (n > 0) parts.Add(string.Format(text, n)); }
-        add(SetsLinked + SetsFed, "lazer → stable 新增 {0} 個圖譜");
-        add(SetsRemoved, "stable 移除 {0} 個圖譜");
-        add(ScoresAdded, "lazer → stable 分數 +{0}");
-        add(ScoresRemoved, "stable 分數 -{0}");
-        add(SetsImported, "stable → lazer 匯入 {0} 個圖譜");
-        add(SetsDeletedInLazer, "lazer 刪除 {0} 個圖譜");
-        add(ScoresImported, "stable → lazer 分數 +{0}");
-        add(ScoresSkippedMods, "{0} 筆 lazer 分數用了 stable 沒有的 mod，未同步");
-        if (CollectionsChanged) parts.Add("收藏夾已合併");
-        add(SkinsChanged, "skin 變動 {0} 個");
-        return parts.Count == 0 ? null : string.Join("、", parts);
+        add(SetsLinked + SetsFed, L.T("lazer → stable 新增 {0} 個圖譜", "lazer → stable 添加 {0} 个谱面", "lazer → stable added {0} maps"));
+        add(SetsRemoved, L.T("stable 移除 {0} 個圖譜", "stable 移除 {0} 个谱面", "stable removed {0} maps"));
+        add(ScoresAdded, L.T("lazer → stable 分數 +{0}", "lazer → stable 分数 +{0}", "lazer → stable scores +{0}"));
+        add(ScoresRemoved, L.T("stable 分數 -{0}", "stable 分数 -{0}", "stable scores -{0}"));
+        add(SetsImported, L.T("stable → lazer 匯入 {0} 個圖譜", "stable → lazer 导入 {0} 个谱面", "stable → lazer imported {0} maps"));
+        add(SetsDeletedInLazer, L.T("lazer 刪除 {0} 個圖譜", "lazer 删除 {0} 个谱面", "lazer deleted {0} maps"));
+        add(ScoresImported, L.T("stable → lazer 分數 +{0}", "stable → lazer 分数 +{0}", "stable → lazer scores +{0}"));
+        add(ScoresSkippedMods, L.T("{0} 筆 lazer 分數用了 stable 沒有的 mod，未同步", "{0} 条 lazer 分数用了 stable 没有的 mod，未同步", "{0} lazer scores use mods stable doesn't have, not synced"));
+        if (CollectionsChanged) parts.Add(L.T("收藏夾已合併", "收藏夹已合并", "collections merged"));
+        add(SkinsChanged, L.T("skin 變動 {0} 個", "skin 变动 {0} 个", "{0} skins changed"));
+        return parts.Count == 0 ? null : string.Join(L.T("、", "、", ", "), parts);
     }
 
     /// <summary>Things the user has to act on; also shown as a desktop notification.</summary>

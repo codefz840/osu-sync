@@ -6,8 +6,8 @@ namespace OsuSync.Core;
 
 public class SchemaMismatchException(ulong file, ulong supported) : Exception(
     file > supported
-        ? $"lazer 更新後資料庫版本變成 {file}（osu-sync 只支援 {supported}），為避免損壞資料已停止同步。請更新 osu-sync。"
-        : $"lazer 的資料庫版本 {file} 比 osu-sync 支援的 {supported} 舊，為避免損壞資料已停止同步。請更新 lazer。")
+        ? L.T($"lazer 更新後資料庫版本變成 {file}（osu-sync 只支援 {supported}），為避免損壞資料已停止同步。請更新 osu-sync。", $"lazer 更新后数据库版本变成 {file}（osu-sync 只支持 {supported}），为避免损坏数据已停止同步。请更新 osu-sync。", $"lazer was updated and its database is now version {file} (osu-sync supports {supported}). Sync has stopped to keep your data safe. Please update osu-sync.")
+        : L.T($"lazer 的資料庫版本 {file} 比 osu-sync 支援的 {supported} 舊，為避免損壞資料已停止同步。請更新 lazer。", $"lazer 的数据库版本 {file} 比 osu-sync 支持的 {supported} 旧，为避免损坏数据已停止同步。请更新 lazer。", $"lazer's database version {file} is older than the {supported} osu-sync supports. Sync has stopped to keep your data safe. Please update lazer."))
 {
     public ulong File = file, Supported = supported;
 }
@@ -47,7 +47,7 @@ public sealed class LazerSnapshot : IDisposable
             File.Copy(src, dst, true);
             var after = new FileInfo(src);
             if (after.Length == len && after.LastWriteTimeUtc == mtime) break;
-            if (attempt == 4) throw new IOException("client.realm 持續變動中，稍後再試");
+            if (attempt == 4) throw new IOException(L.T("client.realm 持續變動中，稍後再試", "client.realm 持续变动中，稍后再试", "client.realm keeps changing, will try again later"));
             Thread.Sleep(1000);
         }
 

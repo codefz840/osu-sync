@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using OsuSync.Core;
 
 namespace OsuSync.App;
 
@@ -14,7 +15,24 @@ public static class Look
         Sunken = Color.Parse("#120F14"), Fg = Color.Parse("#F2EBF0"), Dim = Color.Parse("#9E92A0");
 
     public static IBrush B(Color c) => new SolidColorBrush(c);
-    public static readonly FontFamily Font = new("Microsoft JhengHei UI, Noto Sans CJK TC, Noto Sans TC, PingFang TC, sans-serif"); // one CJK face, no per-glyph fallback mixing
+    // One CJK face, no per-glyph fallback mixing; Simplified gets an SC face, whose glyph forms differ from TC's.
+    public static FontFamily Font => L.Lang == "zh-Hans" ? sc : tc;
+    static readonly FontFamily tc = new("Microsoft JhengHei UI, Noto Sans CJK TC, Noto Sans TC, PingFang TC, sans-serif"),
+        sc = new("Microsoft YaHei UI, Noto Sans CJK SC, Noto Sans SC, PingFang SC, sans-serif");
+
+    /// <summary>Each language is named in itself, so it can be found from any of them. A pick is saved and applied before <paramref name="changed"/>.</summary>
+    public static ComboBox LanguagePicker(AppConfig config, Action changed)
+    {
+        var box = new ComboBox { ItemsSource = new[] { L.T("跟隨系統", "跟随系统", "System"), "繁體中文", "简体中文", "English" }, SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, config.Language)) };
+        box.SelectionChanged += (_, _) =>
+        {
+            config.Language = L.Codes[box.SelectedIndex];
+            config.Save();
+            L.Set(config.Language);
+            changed();
+        };
+        return box;
+    }
     static Color alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 
     /// <summary>Fluent theme resources overridden app-wide, so stock controls pick up the palette.</summary>

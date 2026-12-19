@@ -19,6 +19,9 @@ public class AppConfig
     /// <summary>Closing the window keeps the tool running in the tray; the user is told so the first time.</summary>
     public bool CloseHintShown { get; set; }
 
+    /// <summary>One of <see cref="L.Codes"/>: "" follows the system language.</summary>
+    public string Language { get; set; } = "";
+
     /// <summary>OSU_SYNC_DATA overrides it (tests), so XDG_DATA_HOME stays the user's own for the games the tool launches.</summary>
     public static string DataDir => Environment.GetEnvironmentVariable("OSU_SYNC_DATA") is { Length: > 0 } d ? d
         : OperatingSystem.IsWindows()

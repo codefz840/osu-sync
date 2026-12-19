@@ -98,7 +98,7 @@ public static class OsuDb
         byte[] old = File.ReadAllBytes(path);
         var keep = new List<(long Start, long End)>();
         var layout = walk(new MemoryStream(old), (m, a, b) => { if (!remove(m)) keep.Add((a, b)); });
-        if (layout.Version < MinPatchVersion) throw new InvalidDataException($"osu!.db v{layout.Version} 太舊，不寫入");
+        if (layout.Version < MinPatchVersion) throw new InvalidDataException(L.T($"osu!.db v{layout.Version} 太舊，不寫入", $"osu!.db v{layout.Version} 太旧，不写入", $"osu!.db v{layout.Version} is too old to write"));
 
         string tmp = path + ".osusync-tmp";
         using (var fs = File.Create(tmp))
@@ -118,7 +118,7 @@ public static class OsuDb
 
         int n = 0;
         using (var check = File.OpenRead(tmp)) walk(check, (_, _, _) => n++);
-        if (n != keep.Count + add.Count) throw new InvalidDataException("osu!.db 寫入後驗證失敗");
+        if (n != keep.Count + add.Count) throw new InvalidDataException(L.T("osu!.db 寫入後驗證失敗", "osu!.db 写入后验证失败", "osu!.db failed verification after writing"));
         File.Move(tmp, path, overwrite: true);
     }
 

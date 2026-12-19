@@ -20,7 +20,7 @@ public class MainWindow : Window
 
     readonly AppConfig config;
     readonly SyncService service;
-    readonly Action? quit;
+    readonly Action? quit, relocalize;
     Action autofill = () => { };
 
     readonly TextBlock stateGlyph = new() { FontSize = 22, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -28,18 +28,22 @@ public class MainWindow : Window
     readonly TextBlock status = new() { FontSize = 17, FontWeight = FontWeight.SemiBold, Foreground = B(Fg), TextWrapping = TextWrapping.Wrap };
     readonly TextBlock detail = Muted();
     readonly TextBlock summary = Muted("", 12);
-    readonly TextBlock gamesHint = Muted("分數和收藏夾會在遊戲關閉後同步", 12);
+    readonly TextBlock gamesHint = Muted(L.T("分數和收藏夾會在遊戲關閉後同步", "分数和收藏夹会在游戏关闭后同步", "Scores and collections sync after the game closes"), 12);
     readonly ProgressBar progress = new() { IsVisible = false, Height = 4, MinHeight = 4, Maximum = 1, Foreground = B(Pink), Background = B(Raised), Margin = new Thickness(0, 6, 0, 0) };
-    readonly Button syncNow = Btn("立即同步");
+    readonly Button syncNow = Btn(L.T("立即同步", "立即同步", "Sync now"));
     readonly (Ellipse Dot, TextBlock State) lazerChip = chipParts(), stableChip = chipParts();
     readonly ObservableCollection<LogLine> log = new();
     readonly ObservableCollection<TrashItem> trash = new();
     TabControl tabs = null!;
 
+    public int Tab { get => tabs.SelectedIndex; set => tabs.SelectedIndex = value; }
+
     /// <param name="quit">Exits the whole app (not just this window); the button for it is there for desktops without a tray.</param>
-    public MainWindow(AppConfig config, SyncService service, Action? quit = null)
+    /// <param name="relocalize">Rebuilds the app's UI after the language changed.</param>
+    public MainWindow(AppConfig config, SyncService service, Action? quit = null, Action? relocalize = null)
     {
         this.quit = quit;
+        this.relocalize = relocalize;
         this.config = config;
         this.service = service;
         Title = "osu-sync";
@@ -54,9 +58,9 @@ public class MainWindow : Window
         {
             ItemsSource = new[]
             {
-                tab("狀態", statusTab()),
-                tab("設定", settingsTab()),
-                tab("回收區", trashTab()),
+                tab(L.T("狀態", "状态", "Status"), statusTab()),
+                tab(L.T("設定", "设置", "Settings"), settingsTab()),
+                tab(L.T("回收區", "回收站", "Trash"), trashTab()),
             }
         };
         Content = new DockPanel
@@ -75,7 +79,7 @@ public class MainWindow : Window
             service.FirstSyncChanged -= onFirstSync;
         };
         foreach (var (at, text) in ActivityLog.Recent(config.Paths.DataDir, 300)) log.Add(logLine(at, text));
-        showStatus(service.Status ?? (config.Ready ? "等待同步…" : "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾"));
+        showStatus(service.Status ?? (config.Ready ? L.T("等待同步…", "等待同步…", "Waiting to sync…") : L.T("請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾", "请先在“设置”确认 osu!lazer 和 osu!stable 的文件夹", "Please confirm the osu!lazer and osu!stable folders in Settings first")));
         updateFirstSync();
         updateGames();
         updateSkins();
@@ -140,7 +144,7 @@ public class MainWindow : Window
         foreach (var (parts, running) in new[] { (lazerChip, g.Lazer), (stableChip, g.Stable) })
         {
             parts.Dot.Fill = B(running ? Green : Raised);
-            parts.State.Text = running ? "執行中" : "未執行";
+            parts.State.Text = running ? L.T("執行中", "运行中", "running") : L.T("未執行", "未运行", "not running");
         }
         gamesHint.IsVisible = g.Lazer || g.Stable;
     }
@@ -163,9 +167,9 @@ public class MainWindow : Window
         main.Children.Add(syncNow);
         main.Children.Add(text);
 
-        var top = new StackPanel { Spacing = 10, Children = { Card(main), firstSyncOffer(), skinOffer(), spaceOffer(), Heading($"動態　（保留 {ActivityLog.KeepDays} 天）") } };
+        var top = new StackPanel { Spacing = 10, Children = { Card(main), firstSyncOffer(), skinOffer(), spaceOffer(), Heading(L.T($"動態　（保留 {ActivityLog.KeepDays} 天）", $"动态　（保留 {ActivityLog.KeepDays} 天）", $"Activity  (kept {ActivityLog.KeepDays} days)")) } };
         var list = new ItemsControl { ItemsSource = log, ItemTemplate = new FuncDataTemplate<LogLine>((l, _) => logRow(l)) };
-        var empty = Muted("還沒有同步紀錄");
+        var empty = Muted(L.T("還沒有同步紀錄", "还没有同步记录", "No sync activity yet"));
         empty.Margin = new Thickness(0, 6);
         empty.IsVisible = log.Count == 0;
         log.CollectionChanged += (_, _) => empty.IsVisible = log.Count == 0;
@@ -184,7 +188,7 @@ public class MainWindow : Window
         time.Margin = new Thickness(0, 1, 0, 0);
         DockPanel.SetDock(time, Dock.Left);
         row.Children.Add(time);
-        string? tag = l.Tag ?? (l.Warn ? "注意" : null);
+        string? tag = l.Tag ?? (l.Warn ? L.T("注意", "注意", "Warning") : null);
         if (tag != null)
         {
             var pill = Pill(tag, l.Warn ? Red : tag.StartsWith("lazer →") ? Pink : tag.StartsWith("stable →") ? Blue : Dim);
@@ -221,13 +225,13 @@ public class MainWindow : Window
             s.StartsWith('✔') ? ("✓", Green, s.TrimStart('✔', ' ')) :
             s.StartsWith('⏳') ? ("…", Yellow, s.TrimStart('⏳', ' ')) :
             service.FirstSync != null || !config.Ready ? ("?", Pink, s) :
-            s.StartsWith("同步中") || s.StartsWith("正在") ? ("↻", Pink, s) :
+            s.StartsWith(L.T("同步中", "同步中", "Syncing")) || s.StartsWith(L.T("正在", "正在", "Counting")) ? ("↻", Pink, s) :
             ("•", Raised, s);
         syncNow.IsEnabled = glyph != "↻"; // already working
         stateGlyph.Text = glyph;
         stateBadge.Background = B(color);
         // A long sentence reads better as a short headline and the rest in small print.
-        int cut = text.IndexOfAny(['。', '：']);
+        int cut = new[] { text.IndexOf('。'), text.IndexOf('：'), text.IndexOf(". "), text.IndexOf(": ") }.Where(i => i > 0).DefaultIfEmpty(-1).Min();
         status.Text = cut > 0 ? text[..cut] : text;
         detail.Text = cut > 0 ? text[(cut + 1)..].Trim() : "";
         detail.IsVisible = detail.Text.Length > 0;
@@ -238,8 +242,8 @@ public class MainWindow : Window
     void onSynced(SyncReport r) => Dispatcher.UIThread.Post(() =>
     {
         updateSkins();
-        summary.Text = (r.LastChangeAt is { } at ? $"最近變動：{at:MM/dd HH:mm}　{r.LastChange}\n" : "") +
-                       $"連結省下的空間：{gb(r.TotalSavedBytes)}";
+        summary.Text = (r.LastChangeAt is { } at ? L.T($"最近變動：{at:MM/dd HH:mm}　{r.LastChange}\n", $"最近变动：{at:MM/dd HH:mm}　{r.LastChange}\n", $"Last change: {at:MM/dd HH:mm}  {r.LastChange}\n") : "") +
+                       L.T($"連結省下的空間：{gb(r.TotalSavedBytes)}", $"链接省下的空间：{gb(r.TotalSavedBytes)}", $"Space saved by links: {gb(r.TotalSavedBytes)}");
         summary.IsVisible = true;
         var now = DateTime.Now;
         foreach (string e in r.Events) log.Insert(0, logLine(now, e));
@@ -264,7 +268,7 @@ public class MainWindow : Window
         firstPanel = Card(new StackPanel
         {
             Spacing = 10,
-            Children = { new TextBlock { Text = "第一次同步", FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }, firstText, firstGo },
+            Children = { new TextBlock { Text = L.T("第一次同步", "第一次同步", "First sync"), FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }, firstText, firstGo },
         }, Pink);
         firstPanel.IsVisible = false;
         return firstPanel;
@@ -280,19 +284,19 @@ public class MainWindow : Window
         syncNow.IsVisible = f == null; // it wouldn't start this sync
         if (f is not { } c) return;
         bool running = service.Games.Lazer || service.Games.Stable;
-        firstText.Text = $"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n" +
-                         $"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n" +
-                         "・分數和收藏夾兩邊合併\n" +
+        firstText.Text = L.T($"・lazer → stable：新增 {c.ToStable:N0} 個圖譜\n", $"・lazer → stable：添加 {c.ToStable:N0} 个谱面\n", $"• lazer → stable: add {c.ToStable:N0} maps\n") +
+                         L.T($"・stable → lazer：匯入 {c.ToLazer:N0} 個圖譜\n", $"・stable → lazer：导入 {c.ToLazer:N0} 个谱面\n", $"• stable → lazer: import {c.ToLazer:N0} maps\n") +
+                         L.T("・分數和收藏夾兩邊合併\n", "・分数和收藏夹两边合并\n", "• merge scores and collections on both sides\n") +
                          (c.CanLink
-                             ? "・兩個遊戲在同一顆磁碟，用連結共用檔案，幾乎不佔額外空間\n"
-                             : "・兩個遊戲不在同一顆磁碟（或磁碟不支援連結），檔案要複製一份：\n" +
-                               $"　stable 那邊約需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那邊約需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n") +
+                             ? L.T("・兩個遊戲在同一顆磁碟，用連結共用檔案，幾乎不佔額外空間\n", "・两个游戏在同一个磁盘，用链接共用文件，几乎不占额外空间\n", "• both games are on the same drive, so files are shared by links and take almost no extra space\n")
+                             : L.T("・兩個遊戲不在同一顆磁碟（或磁碟不支援連結），檔案要複製一份：\n", "・两个游戏不在同一个磁盘（或磁盘不支持链接），文件要复制一份：\n", "• the games are on different drives (or the drive doesn't support links), so files are copied:\n") +
+                               L.T($"　stable 那邊約需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那邊約需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n", $"　stable 那边约需 {gb(c.BytesToStable)}（剩 {gb(c.FreeStable)}），lazer 那边约需 {gb(c.BytesToLazer)}（剩 {gb(c.FreeLazer)}）\n", $"  stable needs about {gb(c.BytesToStable)} ({gb(c.FreeStable)} free), lazer needs about {gb(c.BytesToLazer)} ({gb(c.FreeLazer)} free)\n")) +
                          (c.Fits
-                             ? (c.ToStable + c.ToLazer >= SyncService.LargeSync ? "\n數量較多，可能需要一段時間。" : "\n") +
-                               "同步完成前請不要開啟 osu!lazer 和 osu!stable，以確保資料完整。"
-                             : "\n空間不夠：請先清出空間後按「重新計算」，或把兩個遊戲放在同一顆磁碟，再到「設定」重新指定資料夾。");
+                             ? (c.ToStable + c.ToLazer >= SyncService.LargeSync ? L.T("\n數量較多，可能需要一段時間。", "\n数量较多，可能需要一段时间。", "\nThat's a lot, it may take a while.") : "\n") +
+                               L.T("同步完成前請不要開啟 osu!lazer 和 osu!stable，以確保資料完整。", "同步完成前请不要打开 osu!lazer 和 osu!stable，以确保数据完整。", "Please don't open osu!lazer or osu!stable until the sync is done, so no data is lost.")
+                             : L.T("\n空間不夠：請先清出空間後按「重新計算」，或把兩個遊戲放在同一顆磁碟，再到「設定」重新指定資料夾。", "\n空间不够：请先清出空间后按“重新计算”，或把两个游戏放在同一个磁盘，再到“设置”重新指定文件夹。", "\nNot enough space: free some up and press Recount, or put both games on the same drive and pick the folders again in Settings."));
         firstGo.IsEnabled = !running || !c.Fits;
-        firstGo.Content = !c.Fits ? "重新計算" : running ? "請先關閉 osu!lazer 和 osu!stable" : "開始同步";
+        firstGo.Content = !c.Fits ? L.T("重新計算", "重新计算", "Recount") : running ? L.T("請先關閉 osu!lazer 和 osu!stable", "请先关闭 osu!lazer 和 osu!stable", "Close osu!lazer and osu!stable first") : L.T("開始同步", "开始同步", "Start sync");
     }
 
     // ---- skins that differ ----
@@ -302,12 +306,12 @@ public class MainWindow : Window
 
     Control skinOffer()
     {
-        var choose = Btn("選擇…", accent: true);
+        var choose = Btn(L.T("選擇…", "选择…", "Choose…"), accent: true);
         choose.Click += (_, _) => new SkinChooserWindow(service.SkinConflicts, service.ChooseSkins).ShowDialog(this);
         skinPanel = Card(new StackPanel
         {
             Spacing = 10,
-            Children = { skinTitle, Text("這些 skin 在 stable 和 lazer 的內容不同，工具不知道哪邊才是你要的。選好之前它們先不同步。"), choose },
+            Children = { skinTitle, Text(L.T("這些 skin 在 stable 和 lazer 的內容不同，工具不知道哪邊才是你要的。選好之前它們先不同步。", "这些 skin 在 stable 和 lazer 的内容不同，工具不知道哪边才是你要的。选好之前它们先不同步。", "These skins differ between stable and lazer, and the tool can't tell which one you want. They don't sync until you choose.")), choose },
         }, Pink);
         skinPanel.IsVisible = false;
         return skinPanel;
@@ -317,7 +321,7 @@ public class MainWindow : Window
     {
         int n = service.SkinConflicts.Count;
         skinPanel.IsVisible = n > 0 && service.FirstSync == null;
-        skinTitle.Text = $"有 {n} 個 skin 兩邊不一樣";
+        skinTitle.Text = L.T($"有 {n} 個 skin 兩邊不一樣", $"有 {n} 个 skin 两边不一样", $"{n} skins differ between the two games");
     }
 
     // ---- free-space offer ----
@@ -351,8 +355,8 @@ public class MainWindow : Window
         }
     }
 
-    void offerScan() => spaceStep("stable 原有的圖譜裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）",
-        ("掃描", () => _ = scan()), ("不用了", closeOffer));
+    void offerScan() => spaceStep(L.T("stable 原有的圖譜裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）", "stable 原有的谱面里，可能有不少文件和 lazer 重复。要扫描看看能省多少空间吗？（约需几分钟）", "stable's existing maps may share many files with lazer. Scan to see how much space can be saved? (takes a few minutes)"),
+        (L.T("掃描", "扫描", "Scan"), () => _ = scan()), (L.T("不用了", "不用了", "No thanks"), closeOffer));
 
     void closeOffer()
     {
@@ -364,33 +368,33 @@ public class MainWindow : Window
     async Task scan()
     {
         scanning = true;
-        spaceStep("掃描中…");
-        var progress = new Progress<(int Done, int Total)>(x => spaceText.Text = $"掃描中… {x.Done} / {x.Total} 個檔案");
+        spaceStep(L.T("掃描中…", "扫描中…", "Scanning…"));
+        var progress = new Progress<(int Done, int Total)>(x => spaceText.Text = L.T($"掃描中… {x.Done} / {x.Total} 個檔案", $"扫描中… {x.Done} / {x.Total} 个文件", $"Scanning… {x.Done} / {x.Total} files"));
         try
         {
             var found = await Task.Run(() => Dedupe.Scan(config.Paths, progress));
             if (found.Count == 0)
-                spaceStep("沒有找到可以釋放的空間：stable 的檔案都沒有和 lazer 重複。", ("關閉", closeOffer));
+                spaceStep(L.T("沒有找到可以釋放的空間：stable 的檔案都沒有和 lazer 重複。", "没有找到可以释放的空间：stable 的文件都没有和 lazer 重复。", "No space to free: none of stable's files duplicate lazer's."), (L.T("關閉", "关闭", "Close"), closeOffer));
             else
-                spaceStep($"可以釋放 {gb(found.Sum(c => c.Size))}（{found.Count} 個檔案和 lazer 完全相同）。釋放後檔案內容不變，只是兩邊共用同一份。",
-                    ("釋放空間", () => _ = free(found)), ("不用了", closeOffer));
+                spaceStep(L.T($"可以釋放 {gb(found.Sum(c => c.Size))}（{found.Count} 個檔案和 lazer 完全相同）。釋放後檔案內容不變，只是兩邊共用同一份。", $"可以释放 {gb(found.Sum(c => c.Size))}（{found.Count} 个文件和 lazer 完全相同）。释放后文件内容不变，只是两边共用同一份。", $"{gb(found.Sum(c => c.Size))} can be freed ({found.Count} files identical to lazer's). The files stay the same, both sides just share one copy."),
+                    (L.T("釋放空間", "释放空间", "Free space"), () => _ = free(found)), (L.T("不用了", "不用了", "No thanks"), closeOffer));
         }
-        catch (Exception e) { spaceStep($"掃描失敗：{e.Message}", ("再試一次", () => _ = scan()), ("不用了", closeOffer)); }
+        catch (Exception e) { spaceStep(L.T($"掃描失敗：{e.Message}", $"扫描失败：{e.Message}", $"Scan failed: {e.Message}"), (L.T("再試一次", "再试一次", "Try again"), () => _ = scan()), (L.T("不用了", "不用了", "No thanks"), closeOffer)); }
         scanning = false;
     }
 
     async Task free(List<Dedupe.Candidate> found)
     {
-        spaceStep("釋放中…");
+        spaceStep(L.T("釋放中…", "释放中…", "Freeing…"));
         long saved = 0;
         bool ran = await Task.Run(() => service.TryRunExclusive(() => saved = Dedupe.Apply(config.Paths, found)));
         if (!ran)
-            spaceStep("正在同步，請稍後再按一次。", ("釋放空間", () => _ = free(found)), ("不用了", closeOffer));
+            spaceStep(L.T("正在同步，請稍後再按一次。", "正在同步，请稍后再按一次。", "Syncing right now, please try again in a moment."), (L.T("釋放空間", "释放空间", "Free space"), () => _ = free(found)), (L.T("不用了", "不用了", "No thanks"), closeOffer));
         else
         {
             config.SpaceScanDone = true;
             config.Save();
-            spaceStep($"已釋放 {gb(saved)}。", ("關閉", () => spacePanel.IsVisible = false));
+            spaceStep(L.T($"已釋放 {gb(saved)}。", $"已释放 {gb(saved)}。", $"Freed {gb(saved)}."), (L.T("關閉", "关闭", "Close"), () => spacePanel.IsVisible = false));
         }
     }
 
@@ -403,7 +407,7 @@ public class MainWindow : Window
         var lazerErr = errorText();
         var stableErr = errorText();
         var msg = Muted();
-        var save = Btn("儲存", accent: true); // first use goes through the wizard, so the folders here were confirmed once already
+        var save = Btn(L.T("儲存", "保存", "Save"), accent: true); // first use goes through the wizard, so the folders here were confirmed once already
 
         bool lazerOk() => File.Exists(Path.Combine(lazer.Text ?? "", "client.realm"));
         bool stableOk() => File.Exists(Path.Combine(stable.Text ?? "", "osu!.db"));
@@ -412,8 +416,8 @@ public class MainWindow : Window
         void validate()
         {
             bool l = lazerOk(), s = stableOk();
-            lazerErr.Text = l ? "" : "這個資料夾裡找不到 osu!lazer 的資料。不知道在哪裡的話，打開 osu!lazer，這裡會自動填入";
-            stableErr.Text = s ? "" : "這個資料夾裡找不到 osu!stable 的資料。不知道在哪裡的話，打開 osu!stable，這裡會自動填入";
+            lazerErr.Text = l ? "" : L.T("這個資料夾裡找不到 osu!lazer 的資料。不知道在哪裡的話，打開 osu!lazer，這裡會自動填入", "这个文件夹里找不到 osu!lazer 的数据。不知道在哪里的话，打开 osu!lazer，这里会自动填入", "No osu!lazer data in this folder. If you don't know where it is, open osu!lazer and it's filled in here");
+            stableErr.Text = s ? "" : L.T("這個資料夾裡找不到 osu!stable 的資料。不知道在哪裡的話，打開 osu!stable，這裡會自動填入", "这个文件夹里找不到 osu!stable 的数据。不知道在哪里的话，打开 osu!stable，这里会自动填入", "No osu!stable data in this folder. If you don't know where it is, open osu!stable and it's filled in here");
             lazerErr.IsVisible = !l;
             stableErr.IsVisible = !s;
             save.IsEnabled = l && s;
@@ -434,12 +438,12 @@ public class MainWindow : Window
             var found = new List<string>();
             if (wantLazer && l != null && l != lazer.Text) { lazer.Text = lazerAuto = l; found.Add("osu!lazer"); }
             if (wantStable && s != null && s != stable.Text) { stable.Text = stableAuto = s; found.Add("osu!stable"); }
-            if (found.Count > 0) msg.Text = $"已從執行中的 {string.Join(" 和 ", found)} 找到資料夾";
+            if (found.Count > 0) msg.Text = L.T($"已從執行中的 {string.Join(" 和 ", found)} 找到資料夾", $"已从运行中的 {string.Join(" 和 ", found)} 找到文件夹", $"Found the folder from the running {string.Join(" and ", found)}");
         };
 
-        var rescan = Btn("重新掃描");
-        var spaceCard = Card(Row(Muted("stable 原有的圖譜裡和 lazer 重複的檔案，可以換成連結來省空間"), rescan));
-        var spaceHeading = Heading("空間");
+        var rescan = Btn(L.T("重新掃描", "重新扫描", "Scan again"));
+        var spaceCard = Card(Row(Muted(L.T("stable 原有的圖譜裡和 lazer 重複的檔案，可以換成連結來省空間", "stable 原有的谱面里和 lazer 重复的文件，可以换成链接来省空间", "Files in stable's existing maps that duplicate lazer's can be replaced with links to save space")), rescan));
+        var spaceHeading = Heading(L.T("空間", "空间", "Space"));
         spaceCard.IsVisible = spaceHeading.IsVisible = config.Confirmed; // nothing to scan against before the first sync
         rescan.Click += (_, _) =>
         {
@@ -456,21 +460,23 @@ public class MainWindow : Window
             config.Save();
             if (!config.IsValid) return;
             spaceCard.IsVisible = spaceHeading.IsVisible = true;
-            msg.Text = "已儲存";
+            msg.Text = L.T("已儲存", "已保存", "Saved");
             service.RequestSync();
             tabs.SelectedIndex = 0; // a new folder pair's first-sync counts come up there for confirmation
         };
+
+        var language = LanguagePicker(config, () => relocalize?.Invoke());
 
         var autostart = new ToggleSwitch { IsChecked = safe(() => Autostart.Enabled), OnContent = "", OffContent = "", MinWidth = 0 };
         autostart.IsCheckedChanged += (_, _) =>
         {
             try { Autostart.Enabled = autostart.IsChecked == true; }
-            catch (Exception e) { msg.Text = $"無法變更自動啟動：{e.Message}"; }
+            catch (Exception e) { msg.Text = L.T($"無法變更自動啟動：{e.Message}", $"无法变更自动启动：{e.Message}", $"Couldn't change autostart: {e.Message}"); }
         };
 
-        var openData = Btn("開啟");
+        var openData = Btn(L.T("開啟", "打开", "Open"));
         openData.Click += (_, _) => _ = Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(AppConfig.DataDir));
-        var quitBtn = Btn("結束 osu-sync");
+        var quitBtn = Btn(L.T("結束 osu-sync", "结束 osu-sync", "Quit osu-sync"));
         quitBtn.Click += (_, _) => quit?.Invoke();
 
         var folders = new StackPanel
@@ -487,8 +493,8 @@ public class MainWindow : Window
         };
         msg.VerticalAlignment = VerticalAlignment.Center;
 
-        var about = new StackPanel { Spacing = 12, Children = { Row(Muted($"資料與紀錄：{AppConfig.DataDir}", 12), openData) } };
-        if (quit != null) about.Children.Add(Row(Muted("關閉視窗後會在系統匣繼續同步；要完全停止請按這裡", 12), quitBtn));
+        var about = new StackPanel { Spacing = 12, Children = { Row(Muted(L.T($"資料與紀錄：{AppConfig.DataDir}", $"数据与记录：{AppConfig.DataDir}", $"Data and logs: {AppConfig.DataDir}"), 12), openData) } };
+        if (quit != null) about.Children.Add(Row(Muted(L.T("關閉視窗後會在系統匣繼續同步；要完全停止請按這裡", "关闭窗口后会在系统托盘继续同步；要完全停止请按这里", "Closing the window keeps syncing from the tray; press here to stop completely"), 12), quitBtn));
 
         return new ScrollViewer
         {
@@ -498,10 +504,10 @@ public class MainWindow : Window
                 Margin = new Thickness(0, 0, 8, 8),
                 Children =
                 {
-                    Heading("遊戲資料夾"), Card(folders),
-                    Heading("一般"), Card(Row(Text("登入時自動啟動（縮小到系統匣）"), autostart)),
+                    Heading(L.T("遊戲資料夾", "游戏文件夹", "Game folders")), Card(folders),
+                    Heading(L.T("一般", "常规", "General")), Card(new StackPanel { Spacing = 10, Children = { Row(Text(L.T("語言", "语言", "Language")), language), Row(Text(L.T("登入時自動啟動（縮小到系統匣）", "登录时自动启动（最小化到系统托盘）", "Start at login (minimized to the tray)")), autostart) } }),
                     spaceHeading, spaceCard,
-                    Heading("其他"), Card(about),
+                    Heading(L.T("其他", "其他", "Other")), Card(about),
                 }
             }
         };
@@ -511,7 +517,7 @@ public class MainWindow : Window
 
     Control pathRow(TextBox box)
     {
-        var browse = Btn("瀏覽…");
+        var browse = Btn(L.T("瀏覽…", "浏览…", "Browse…"));
         browse.Click += async (_, _) =>
         {
             var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions());
@@ -529,7 +535,7 @@ public class MainWindow : Window
         trashMsg.Text = s;
         trashMsg.IsVisible = true;
     }
-    readonly TextBlock trashEmpty = Muted("回收區是空的");
+    readonly TextBlock trashEmpty = Muted(L.T("回收區是空的", "回收站是空的", "The trash is empty"));
 
     Control trashTab()
     {
@@ -540,7 +546,7 @@ public class MainWindow : Window
         {
             Spacing = 6,
             Margin = new Thickness(0, 0, 0, 10),
-            Children = { Muted($"同步時刪除的圖譜和 skin 會先放在這裡，{Trash.KeepDays} 天後才永久刪除。還原後，下次同步會把它補回另一個遊戲。"), trashMsg, trashEmpty },
+            Children = { Muted(L.T($"同步時刪除的圖譜和 skin 會先放在這裡，{Trash.KeepDays} 天後才永久刪除。還原後，下次同步會把它補回另一個遊戲。", $"同步时删除的谱面和 skin 会先放在这里，{Trash.KeepDays} 天后才永久删除。还原后，下次同步会把它补回另一个游戏。", $"Maps and skins deleted by sync wait here for {Trash.KeepDays} days before they're deleted for good. After a restore, the next sync puts it back in the other game too.")), trashMsg, trashEmpty },
         };
         return Fill(top, new ScrollViewer { Content = list });
     }
@@ -548,7 +554,7 @@ public class MainWindow : Window
     Control trashRow(TrashItem item)
     {
         string game = item.InLazer ? "lazer" : "stable";
-        var button = Btn($"還原到 {game}");
+        var button = Btn(L.T($"還原到 {game}", $"还原到 {game}", $"Restore to {game}"));
         button.MinWidth = 130;
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
         button.Click += async (_, _) => await restore(item, button);
@@ -571,7 +577,7 @@ public class MainWindow : Window
     {
         if (item.InLazer && service.Games.Lazer)
         {
-            trashNote("lazer 執行中不能寫入，請先關閉 lazer 再還原");
+            trashNote(L.T("lazer 執行中不能寫入，請先關閉 lazer 再還原", "lazer 运行中不能写入，请先关闭 lazer 再还原", "lazer is running and can't be written to; close lazer before restoring"));
             return;
         }
         button.IsEnabled = false;
@@ -581,7 +587,7 @@ public class MainWindow : Window
             try { TrashRestore.Restore(config.Paths, item); }
             catch (Exception e) { error = e.Message; }
         }));
-        trashNote(!ran ? "正在同步，請稍後再按一次" : error != null ? $"還原失敗：{error}" : $"已還原「{item.Name}」到 {(item.InLazer ? "lazer" : "stable")}");
+        trashNote(!ran ? L.T("正在同步，請稍後再按一次", "正在同步，请稍后再按一次", "Syncing right now, please try again in a moment") : error != null ? L.T($"還原失敗：{error}", $"还原失败：{error}", $"Restore failed: {error}") : L.T($"已還原「{item.Name}」到 {(item.InLazer ? "lazer" : "stable")}", $"已还原“{item.Name}”到 {(item.InLazer ? "lazer" : "stable")}", $"Restored \"{item.Name}\" to {(item.InLazer ? "lazer" : "stable")}"));
         button.IsEnabled = true;
         reloadTrash();
     }
@@ -591,7 +597,7 @@ public class MainWindow : Window
         string game = (i.InLazer ? "lazer" : "stable") + (i.Skin ? " skin" : "");
         if (!DateTime.TryParseExact(i.Batch, "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var at)) return game;
         int left = Math.Max(0, (int)Math.Ceiling((at.AddDays(Trash.KeepDays) - DateTime.Now).TotalDays));
-        return $"{game} · {at:MM/dd HH:mm} 刪除 · {left} 天後永久刪除";
+        return L.T($"{game} · {at:MM/dd HH:mm} 刪除 · {left} 天後永久刪除", $"{game} · {at:MM/dd HH:mm} 删除 · {left} 天后永久删除", $"{game} · deleted {at:MM/dd HH:mm} · gone for good in {left} days");
     }
 
     /// <summary>Reloads only when the trash actually changed, so a pass in the background doesn't rebuild the list under the user.</summary>

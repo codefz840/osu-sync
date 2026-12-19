@@ -58,7 +58,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
 
         var gone = st.Skins.Where(kv => !folders.Contains(kv.Key) || !lazer.ContainsKey(kv.Value.Lazer)).ToList();
         if (gone.Count > 5 && gone.Count > st.Skins.Count / 2)
-            rep.Event($"⚠ 一次少了 {gone.Count} 個已同步的 skin，數量異常，這次先不刪除另一邊對應的 skin");
+            rep.Event(L.T($"⚠ 一次少了 {gone.Count} 個已同步的 skin，數量異常，這次先不刪除另一邊對應的 skin", $"⚠ 一次少了 {gone.Count} 个已同步的 skin，数量异常，这次先不删除另一边对应的 skin", $"⚠ {gone.Count} synced skins vanished at once, which looks wrong; their copies on the other side are kept this time"));
         else
         {
             foreach (var (folder, pair) in gone)
@@ -73,7 +73,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
                 {
                     stableTrash!.Move(Path.Combine(p.Skins, folder));
                     rep.SkinsToStable++;
-                    rep.Event($"[stable] skin 移到回收區（lazer 已刪除）：{folder}");
+                    rep.Event(L.T($"[stable] skin 移到回收區（lazer 已刪除）：{folder}", $"[stable] skin 移到回收站（lazer 已删除）：{folder}", $"[stable] Skin moved to trash (deleted in lazer): {folder}"));
                 }
                 st.Skins.Remove(folder);
             }
@@ -145,7 +145,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
         }
         st.SkinsFedToLazer.Add(folder);
         rep.SkinsToLazer++;
-        rep.Event($"[stable → lazer] skin 新增：{folder}");
+        rep.Event(L.T($"[stable → lazer] skin 新增：{folder}", $"[stable → lazer] skin 添加：{folder}", $"[stable → lazer] Skin added: {folder}"));
     }
 
     /// <summary>Keys of the files that make the two sides differ (layouts and skin.ini left out), or null if none.</summary>
@@ -204,9 +204,9 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
                     }
                 }
                 rep.SkinsToStable++;
-                rep.Event($"[lazer → stable] skin 更新：{folder}（{toStable.Count} 個檔案）");
+                rep.Event(L.T($"[lazer → stable] skin 更新：{folder}（{toStable.Count} 個檔案）", $"[lazer → stable] skin 更新：{folder}（{toStable.Count} 个文件）", $"[lazer → stable] Skin updated: {folder} ({toStable.Count} files)"));
             }
-            catch (IOException e) { rep.Add($"skin {folder} 寫入 stable 失敗，下次再試：{e.Message}"); } // e.g. locked by stable on Windows
+            catch (IOException e) { rep.Add(L.T($"skin {folder} 寫入 stable 失敗，下次再試：{e.Message}", $"skin {folder} 写入 stable 失败，下次再试：{e.Message}", $"Couldn't write skin {folder} to stable, will try again next time: {e.Message}")); } // e.g. locked by stable on Windows
         }
 
         var toLazer = changes.Where(c => c.Target == SkinSide.Lazer).ToList();
@@ -232,7 +232,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
             });
             st.Skins.Remove(folder);
             rep.SkinsToLazer++;
-            rep.Event($"[lazer] skin 移到回收區（stable 已刪除）：{folder}");
+            rep.Event(L.T($"[lazer] skin 移到回收區（stable 已刪除）：{folder}", $"[lazer] skin 移到回收站（stable 已删除）：{folder}", $"[lazer] Skin moved to trash (deleted in stable): {folder}"));
         }
 
         foreach (var u in lazerUpdates)
@@ -261,7 +261,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
                 skin.Hash = hasher.ComputeHash(skin);
             });
             rep.SkinsToLazer++;
-            rep.Event($"[stable → lazer] skin 更新：{u.Folder}（{u.Changes.Count} 個檔案）");
+            rep.Event(L.T($"[stable → lazer] skin 更新：{u.Folder}（{u.Changes.Count} 個檔案）", $"[stable → lazer] skin 更新：{u.Folder}（{u.Changes.Count} 个文件）", $"[stable → lazer] Skin updated: {u.Folder} ({u.Changes.Count} files)"));
         }
 
         foreach (string folder in lazerImports)
@@ -271,7 +271,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
             st.SkinsFedToLazer.Remove(folder);
             st.Skins[folder] = new SkinPair { Lazer = id, Files = stableFiles(dir).ToDictionary(kv => kv.Key, kv => kv.Value.Hash) };
             rep.SkinsToLazer++;
-            rep.Event($"[stable → lazer] skin 新增：{folder}");
+            rep.Event(L.T($"[stable → lazer] skin 新增：{folder}", $"[stable → lazer] skin 添加：{folder}", $"[stable → lazer] Skin added: {folder}"));
         }
     }
 

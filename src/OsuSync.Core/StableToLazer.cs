@@ -111,7 +111,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
         var gone = st.StableFoldersInLazer.Where(kv => !Directory.Exists(Path.Combine(p.Songs, kv.Key)) && liveIds.Contains(kv.Value)).ToList();
         if (gone.Count > 20 && gone.Count > st.StableFoldersInLazer.Count * max_delete_share)
-            rep.Event($"⚠ stable 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 lazer 裡對應的圖譜");
+            rep.Event(L.T($"⚠ stable 一次少了 {gone.Count} 個已同步的圖譜，數量異常，這次先不刪除 lazer 裡對應的圖譜", $"⚠ stable 一次少了 {gone.Count} 个已同步的谱面，数量异常，这次先不删除 lazer 里对应的谱面", $"⚠ {gone.Count} synced maps vanished from stable at once, which looks wrong; their copies in lazer are kept this time"));
         else
             plan.DeleteSets.AddRange(gone.Select(kv => (kv.Key, kv.Value)));
 
@@ -157,8 +157,8 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
                     break;
                 }
                 st.FedToLazer[folder] = plan.FolderMd5s[folder];
-                rep.Add($"已用 .osz 交給執行中的 lazer：{folder}");
-                rep.SetEvent("[stable → lazer] 新增", folder);
+                rep.Add(L.T($"已用 .osz 交給執行中的 lazer：{folder}", $"已用 .osz 交给运行中的 lazer：{folder}", $"Handed to the running lazer as .osz: {folder}"));
+                rep.SetEvent(L.T("[stable → lazer] 新增", "[stable → lazer] 添加", "[stable → lazer] Added"), folder);
                 fed++;
             }
         }
@@ -195,7 +195,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             });
             st.StableFoldersInLazer.Remove(folder);
             rep.SetsDeletedInLazer++;
-            rep.SetEvent("[lazer] 移到回收區（stable 已刪除）", folder);
+            rep.SetEvent(L.T("[lazer] 移到回收區（stable 已刪除）", "[lazer] 移到回收站（stable 已删除）", "[lazer] Moved to trash (deleted in stable)"), folder);
         }
 
         var importer = new BeatmapImporter(storage, realm);
@@ -203,11 +203,11 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         foreach (string folder in plan.ImportFolders)
         {
             if (stopped()) return false;
-            rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
+            rep.Progress?.Invoke(L.T("stable → lazer 匯入圖譜", "stable → lazer 导入谱面", "stable → lazer importing maps"), done++, total);
             var live = importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
             if (live == null)
             {
-                rep.Event($"⚠ [stable → lazer] 匯入失敗：{folder}");
+                rep.Event(L.T($"⚠ [stable → lazer] 匯入失敗：{folder}", $"⚠ [stable → lazer] 导入失败：{folder}", $"⚠ [stable → lazer] Import failed: {folder}"));
                 continue;
             }
 
@@ -221,17 +221,17 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
 
             st.StableFoldersInLazer[folder] = live.ID;
             rep.SetsImported++;
-            rep.SetEvent("[stable → lazer] 新增", folder);
+            rep.SetEvent(L.T("[stable → lazer] 新增", "[stable → lazer] 添加", "[stable → lazer] Added"), folder);
         }
 
         foreach (var (folder, id) in plan.UpdateSets)
         {
             if (stopped()) return false;
-            rep.Progress?.Invoke("stable → lazer 匯入圖譜", done++, total);
+            rep.Progress?.Invoke(L.T("stable → lazer 匯入圖譜", "stable → lazer 导入谱面", "stable → lazer importing maps"), done++, total);
             var original = realm.Run(r =>
             {
                 var set = r.Find<BeatmapSetInfo>(id);
-                if (set != null) keepCopy(set, $"{folder}（舊版本）", lazerTrash); // labelled: restoring it brings the old version back over the new one
+                if (set != null) keepCopy(set, L.T($"{folder}（舊版本）", $"{folder}（旧版本）", $"{folder} (old version)"), lazerTrash); // labelled: restoring it brings the old version back over the new one
                 return set?.Detach();
             });
             if (original == null) continue;
@@ -242,7 +242,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             var live = importer.ImportAsUpdate(new ProgressNotification(), new ImportTask(dir), original).GetAwaiter().GetResult();
             if (live == null)
             {
-                rep.Event($"⚠ [stable → lazer] 更新失敗：{folder}");
+                rep.Event(L.T($"⚠ [stable → lazer] 更新失敗：{folder}", $"⚠ [stable → lazer] 更新失败：{folder}", $"⚠ [stable → lazer] Update failed: {folder}"));
                 continue;
             }
 
@@ -261,7 +261,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             st.KnownLazerSets.Add(live.ID);
             st.StableFoldersInLazer[folder] = live.ID;
             rep.SetsImported++;
-            rep.SetEvent("[stable → lazer] 更新成新版本（舊版本在回收區）", folder);
+            rep.SetEvent(L.T("[stable → lazer] 更新成新版本（舊版本在回收區）", "[stable → lazer] 更新成新版本（旧版本在回收站）", "[stable → lazer] Updated to the new version (old one in trash)"), folder);
         }
 
         if (plan.ImportScores.Count > 0)

@@ -77,8 +77,8 @@ public sealed class SyncService : IDisposable
         if (!cfg.Ready)
         {
             // Only a confirmed setup that lost its folders is a stop worth a notification (e.g. a drive not mounted yet).
-            if (cfg.Confirmed) stop("找不到 osu!lazer 或 osu!stable 的資料夾，已暫停同步。資料夾在外接硬碟上的話，接上後會自動繼續；否則請到「設定」重新指定。");
-            else report(cfg.IsValid ? "請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾" : "找不到 osu!lazer 或 osu!stable 的資料，請在「設定」重新指定資料夾");
+            if (cfg.Confirmed) stop(L.T("找不到 osu!lazer 或 osu!stable 的資料夾，已暫停同步。資料夾在外接硬碟上的話，接上後會自動繼續；否則請到「設定」重新指定。", "找不到 osu!lazer 或 osu!stable 的文件夹，已暂停同步。文件夹在外置硬盘上的话，接上后会自动继续；否则请到“设置”重新指定。", "Can't find the osu!lazer or osu!stable folder, sync is paused. If it's on an external drive, sync resumes once it's plugged in; otherwise pick the folders again in Settings."));
+            else report(cfg.IsValid ? L.T("請先在「設定」確認 osu!lazer 和 osu!stable 的資料夾", "请先在“设置”确认 osu!lazer 和 osu!stable 的文件夹", "Please confirm the osu!lazer and osu!stable folders in Settings first") : L.T("找不到 osu!lazer 或 osu!stable 的資料，請在「設定」重新指定資料夾", "找不到 osu!lazer 或 osu!stable 的数据，请在“设置”重新指定文件夹", "Can't find osu!lazer or osu!stable data, please pick the folders again in Settings"));
             return;
         }
 
@@ -97,7 +97,7 @@ public sealed class SyncService : IDisposable
         if (!(requested || gameClosed || settled)) return;
 
         requested = false;
-        report("同步中…");
+        report(L.T("同步中…", "同步中…", "Syncing…"));
         bool firstRun = !File.Exists(p.StatePath), warned = false;
         DateTime shown = default;
         void progress(string what, int done, int total)
@@ -107,12 +107,12 @@ public sealed class SyncService : IDisposable
             {
                 warned = true;
                 // The first sync's confirmation already said this.
-                if (!firstRun) Notifier.Show($"正在同步大量圖譜（{total:N0} 個）。完成前請先不要開啟 osu!lazer 和 osu!stable，以確保資料完整。");
+                if (!firstRun) Notifier.Show(L.T($"正在同步大量圖譜（{total:N0} 個）。完成前請先不要開啟 osu!lazer 和 osu!stable，以確保資料完整。", $"正在同步大量谱面（{total:N0} 个）。完成前请先不要打开 osu!lazer 和 osu!stable，以确保数据完整。", $"Syncing a lot of maps ({total:N0}). Please don't open osu!lazer or osu!stable until it's done, so no data is lost."));
             }
             if (DateTime.UtcNow - shown < TimeSpan.FromSeconds(1) && done + 1 < total) return; // the tray tooltip goes over D-Bus
             shown = DateTime.UtcNow;
             Progress = (what, done + 1, total);
-            report($"同步中：{what} {done + 1:N0} / {total:N0}" + (large ? "（完成前請先不要開啟 osu）" : ""));
+            report(L.T($"同步中：{what} {done + 1:N0} / {total:N0}", $"同步中：{what} {done + 1:N0} / {total:N0}", $"Syncing: {what} {done + 1:N0} / {total:N0}") + (large ? L.T("（完成前請先不要開啟 osu）", "（完成前请先不要打开 osu）", " (please don't open osu until it's done)") : ""));
         }
         try
         {
@@ -125,7 +125,7 @@ public sealed class SyncService : IDisposable
                 SkinConflicts = rep.SkinConflicts.Where(c => !skinChoices.ContainsKey(c.Folder)).ToList();
             }
             Progress = null;
-            if (warned && !rep.Interrupted) Notifier.Show("大量同步已完成，現在可以開啟 osu 了。"); // an interrupted pass has its own notice
+            if (warned && !rep.Interrupted) Notifier.Show(L.T("大量同步已完成，現在可以開啟 osu 了。", "大量同步已完成，现在可以打开 osu 了。", "The big sync is done, you can open osu now.")); // an interrupted pass has its own notice
             // Our own writes shouldn't trigger another pass, but an interrupted one must get one even if the game closed before we saw it open.
             lastSynced = rep.Interrupted ? "" : signature(p);
             lastSeen = lastSynced;
@@ -173,7 +173,7 @@ public sealed class SyncService : IDisposable
             stop(e.Message);
             return;
         }
-        stop($"同步失敗，已暫停：{e.Message}（詳細內容在 error.log，遊戲資料下次有變動時會自動重試）");
+        stop(L.T($"同步失敗，已暫停：{e.Message}（詳細內容在 error.log，遊戲資料下次有變動時會自動重試）", $"同步失败，已暂停：{e.Message}（详细内容在 error.log，游戏数据下次有变动时会自动重试）", $"Sync failed and is paused: {e.Message} (details in error.log; it retries the next time game data changes)"));
         File.AppendAllText(Path.Combine(AppConfig.DataDir, "error.log"), $"{DateTime.Now:s} {e}\n");
     }
 
@@ -187,7 +187,7 @@ public sealed class SyncService : IDisposable
         if (confirmedPair == p.PairId || File.Exists(p.StatePath)) return false;
         if (FirstSync?.PairId == p.PairId || countedAt == p.PairId + sig) return true; // counted, or the count failed and nothing changed since
         countedAt = p.PairId + sig;
-        report("正在計算第一次同步的數量…");
+        report(L.T("正在計算第一次同步的數量…", "正在计算第一次同步的数量…", "Counting the first sync…"));
         try
         {
             Counting = 0;
@@ -200,7 +200,7 @@ public sealed class SyncService : IDisposable
             FirstSync = f;
             lastError = "";
             Stopped = false;
-            report("等待你確認第一次同步");
+            report(L.T("等待你確認第一次同步", "等待你确认第一次同步", "Waiting for you to confirm the first sync"));
             FirstSyncChanged?.Invoke();
         }
         catch (Exception e) { failed(e, sig); }
@@ -239,15 +239,15 @@ public sealed class SyncService : IDisposable
 
     static string status(SyncReport rep)
     {
-        var waiting = new[] { (rep.PendingForLazer, "圖譜 {0} 個"), (rep.ScoresWaiting, "分數 {0} 筆"), (rep.CollectionsWaiting, "收藏夾 {0} 個"), (rep.SkinsWaiting, "skin {0} 個") }
+        var waiting = new[] { (rep.PendingForLazer, L.T("圖譜 {0} 個", "谱面 {0} 个", "{0} maps")), (rep.ScoresWaiting, L.T("分數 {0} 筆", "分数 {0} 条", "{0} scores")), (rep.CollectionsWaiting, L.T("收藏夾 {0} 個", "收藏夹 {0} 个", "{0} collections")), (rep.SkinsWaiting, L.T("skin {0} 個", "skin {0} 个", "{0} skins")) }
             .Where(w => w.Item1 > 0).Select(w => string.Format(w.Item2, w.Item1)).ToList();
         int undecided = rep.SkinConflicts.Count;
         if (waiting.Count == 0)
-            return undecided > 0 ? $"⏳ {undecided} 個 skin 等你決定（{DateTime.Now:HH:mm}）：其他的圖譜、分數、收藏夾和 skin 都已同步" : $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
-        if (undecided > 0) waiting.Add($"另有 {undecided} 個 skin 等你決定");
-        string who = rep.WaitsForLazer && rep.WaitsForStable ? "lazer 和 stable" : rep.WaitsForLazer ? "lazer" : "stable";
+            return undecided > 0 ? L.T($"⏳ {undecided} 個 skin 等你決定（{DateTime.Now:HH:mm}）：其他的圖譜、分數、收藏夾和 skin 都已同步", $"⏳ {undecided} 个 skin 等你决定（{DateTime.Now:HH:mm}）：其他的谱面、分数、收藏夹和 skin 都已同步", $"⏳ {undecided} skins wait for your choice ({DateTime.Now:HH:mm}): all other maps, scores, collections and skins are synced") : L.T($"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）", $"✔ lazer 与 stable 已同步（{DateTime.Now:HH:mm}）", $"✔ lazer and stable are in sync ({DateTime.Now:HH:mm})");
+        if (undecided > 0) waiting.Add(L.T($"另有 {undecided} 個 skin 等你決定", $"另有 {undecided} 个 skin 等你决定", $"{undecided} skins also wait for your choice"));
+        string who = rep.WaitsForLazer && rep.WaitsForStable ? L.T("lazer 和 stable", "lazer 和 stable", "lazer and stable") : rep.WaitsForLazer ? "lazer" : "stable";
         // The status page shows the part before "：" as the headline and the counts under it.
-        return $"⏳ 等 {who} 關閉後同步（{DateTime.Now:HH:mm}）：{string.Join(" · ", waiting)}";
+        return L.T($"⏳ 等 {who} 關閉後同步（{DateTime.Now:HH:mm}）：{string.Join(" · ", waiting)}", $"⏳ 等 {who} 关闭后同步（{DateTime.Now:HH:mm}）：{string.Join(" · ", waiting)}", $"⏳ Waiting for {who} to close ({DateTime.Now:HH:mm}): {string.Join(" · ", waiting)}");
     }
 
     // shortcut: a skin folder's time changes when files are added, removed or saved via a temp file, not on an in-place overwrite;

@@ -138,11 +138,13 @@ public class LinkerTests
     }
 }
 
+[Collection("L.Lang")] // shares the static language with LangTests
 public class ActivityTests
 {
     [Fact]
     public void ManyMapsFoldIntoOneLineAndFewAreListed()
     {
+        OsuSync.Core.L.Lang = "zh-Hant"; // the folded line is worded per language
         var rep = new OsuSync.Core.SyncReport();
         for (int i = 0; i < 31; i++) rep.SetEvent("[lazer → stable] 新增", $"map {i}");
         rep.SetEvent("[stable] 移到回收區", "old map");
@@ -264,5 +266,29 @@ public class FeedLazerTests
             Assert.Equal(["m2"], st.FedToLazer["new version"]);
         }
         finally { Directory.Delete(root, true); }
+    }
+}
+
+[Collection("L.Lang")]
+public class LangTests
+{
+    [Theory]
+    [InlineData("zh-TW", "", "zh-Hant")]
+    [InlineData("zh-HK", "", "zh-Hant")]
+    [InlineData("zh-CN", "", "zh-Hans")]
+    [InlineData("en-US", "", "en")]
+    [InlineData("ja-JP", "", "en")]
+    [InlineData("en-US", "zh-Hans", "zh-Hans")]
+    [InlineData("zh-TW", "bogus", "zh-Hant")]
+    public void ConfiguredLanguageWinsElseTheSystems(string culture, string configured, string expected)
+    {
+        var was = System.Globalization.CultureInfo.CurrentUICulture;
+        System.Globalization.CultureInfo.CurrentUICulture = new(culture);
+        try
+        {
+            OsuSync.Core.L.Set(configured);
+            Assert.Equal(expected, OsuSync.Core.L.Lang);
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = was; }
     }
 }

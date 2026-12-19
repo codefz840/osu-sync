@@ -41,14 +41,14 @@ static class SkinChooser
             }
             int left = skins.Count - picks.Count;
             go.IsEnabled = left == 0;
-            go.Content = left == 0 ? "套用" : $"還有 {left} 個沒選";
+            go.Content = left == 0 ? L.T("套用", "应用", "Apply") : L.T($"還有 {left} 個沒選", $"还有 {left} 个没选", $"{left} not chosen yet");
         }
 
         Button cell(SkinConflict skin, bool stable)
         {
             DateTime? time = stable ? skin.StableTime : skin.LazerTime;
             int extra = stable ? skin.StableExtra : skin.LazerExtra;
-            var text = new TextBlock { Text = (time?.ToString("yyyy/MM/dd") ?? "—") + (extra > 0 ? $" · +{extra} 檔" : ""), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            var text = new TextBlock { Text = (time?.ToString("yyyy/MM/dd") ?? "—") + (extra > 0 ? L.T($" · +{extra} 檔", $" · +{extra} 个文件", $" · +{extra} files") : ""), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             var b = new Button
             {
                 Padding = new Thickness(9, 5),
@@ -99,16 +99,16 @@ static class SkinChooser
             foreach (var s in skins) picks[s.Folder] = stable;
             refresh();
         }
-        var allStable = Btn("全部選 stable");
+        var allStable = Btn(L.T("全部選 stable", "全部选 stable", "All stable"));
         allStable.Click += (_, _) => all(true);
-        var allLazer = Btn("全部選 lazer");
+        var allLazer = Btn(L.T("全部選 lazer", "全部选 lazer", "All lazer"));
         allLazer.Click += (_, _) => all(false);
 
-        var laterButton = new Button { Content = "之後再說", FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
+        var laterButton = new Button { Content = L.T("之後再說", "之后再说", "Later"), FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
         laterButton.Click += (_, _) => later();
 
-        var title = new TextBlock { Text = $"{skins.Count} 個 skin 兩邊不一樣", FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = B(Fg), HorizontalAlignment = HorizontalAlignment.Center };
-        var sub = Muted("選每個 skin 要以哪邊為準，另一邊會改成一樣。換掉的檔案放進回收區保留 7 天；lazer 的版面設定一定保留。日期是最後修改時間，+n 是比另一邊多的檔案數。", 14);
+        var title = new TextBlock { Text = L.T($"{skins.Count} 個 skin 兩邊不一樣", $"{skins.Count} 个 skin 两边不一样", $"{skins.Count} skins differ between the two games"), FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = B(Fg), HorizontalAlignment = HorizontalAlignment.Center };
+        var sub = Muted(L.T("選每個 skin 要以哪邊為準，另一邊會改成一樣。換掉的檔案放進回收區保留 7 天；lazer 的版面設定一定保留。日期是最後修改時間，+n 是比另一邊多的檔案數。", "选每个 skin 要以哪边为准，另一边会改成一样。换掉的文件放进回收站保留 7 天；lazer 的布局设置一定保留。日期是最后修改时间，+n 是比另一边多的文件数。", "Pick which side wins for each skin; the other side is changed to match. Replaced files go to the trash for 7 days; lazer's layout settings are always kept. The date is the last change, +n is how many more files that side has."), 14);
         sub.TextAlignment = TextAlignment.Center;
         var top = new StackPanel
         {

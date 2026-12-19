@@ -95,7 +95,7 @@ public class SyncEngine(SyncPaths p)
             if (!stableRunning && GameDetector.Detect(p.StableDir).Stable)
             {
                 stableRunning = rep.Interrupted = true;
-                rep.Notice("stable 在同步途中被開啟，已暫停寫入 stable：新圖譜在選歌畫面按 F5（或重開 stable）就會出現，分數和收藏夾等 stable 關閉後再同步");
+                rep.Notice(L.T("stable 在同步途中被開啟，已暫停寫入 stable：新圖譜在選歌畫面按 F5（或重開 stable）就會出現，分數和收藏夾等 stable 關閉後再同步", "stable 在同步途中被打开，已暂停写入 stable：新谱面在选歌画面按 F5（或重开 stable）就会出现，分数和收藏夹等 stable 关闭后再同步", "stable was opened during the sync, writing to stable is paused: new maps show up after F5 in song select (or restarting stable); scores and collections sync once stable closes"));
             }
             if (!stableRunning)
             {
@@ -137,15 +137,15 @@ public class SyncEngine(SyncPaths p)
                     // lazer didn't get the merged collections: keep the old merge base, or the next pass reads their absence as deletions.
                     if (collectionBase != null) st.Collections = collectionBase;
                     rep.Interrupted = true;
-                    rep.Notice("lazer 在同步途中被開啟，已暫停寫入 lazer：" +
-                               (rep.PendingForLazer > 0 ? $"剩下 {rep.PendingForLazer} 個圖譜會在 lazer 關閉後繼續匯入" : "分數和收藏夾會在 lazer 關閉後同步"));
+                    rep.Notice(L.T("lazer 在同步途中被開啟，已暫停寫入 lazer：", "lazer 在同步途中被打开，已暂停写入 lazer：", "lazer was opened during the sync, writing to lazer is paused: ") +
+                               (rep.PendingForLazer > 0 ? L.T($"剩下 {rep.PendingForLazer} 個圖譜會在 lazer 關閉後繼續匯入", $"剩下 {rep.PendingForLazer} 个谱面会在 lazer 关闭后继续导入", $"the remaining {rep.PendingForLazer} maps are imported once lazer closes") : L.T("分數和收藏夾會在 lazer 關閉後同步", "分数和收藏夹会在 lazer 关闭后同步", "scores and collections sync once lazer closes")));
                 }
             }
             else if (plan.ImportFolders.Count + plan.UpdateSets.Count > 0)
             {
                 rep.PendingForLazer = s2l.FeedLazer(plan, GameFeeder.ForLazer(p.StableDir));
                 if (rep.PendingForLazer > 0)
-                    rep.Notice($"stable 有 {rep.PendingForLazer} 個新圖譜要等 lazer 關閉才匯入，之後重開 lazer 就會出現");
+                    rep.Notice(L.T($"stable 有 {rep.PendingForLazer} 個新圖譜要等 lazer 關閉才匯入，之後重開 lazer 就會出現", $"stable 有 {rep.PendingForLazer} 个新谱面要等 lazer 关闭才导入，之后重开 lazer 就会出现", $"{rep.PendingForLazer} new stable maps wait for lazer to close before import; they show up the next time lazer opens"));
             }
 
             if (!stableRunning) l2s.DedupeFed();
@@ -155,11 +155,11 @@ public class SyncEngine(SyncPaths p)
             rep.WaitsForStable = stableRunning && rep.ScoresWaiting + rep.CollectionsWaiting > 0;
         }
 
-        if (rep.ScoresAdded > 0) rep.Event($"[lazer → stable] 新增 {rep.ScoresAdded} 筆分數");
-        if (rep.ScoresRemoved > 0) rep.Event($"[stable] 移除 {rep.ScoresRemoved} 筆分數（lazer 已刪除）");
-        if (rep.ScoresImported > 0) rep.Event($"[stable → lazer] 新增 {rep.ScoresImported} 筆分數");
-        if (rep.ScoresSkippedMods > 0) rep.Event($"{rep.ScoresSkippedMods} 筆 lazer 分數用了 stable 沒有的 mod，沒有同步到 stable");
-        if (rep.CollectionsChanged) rep.Event("[收藏夾] 兩邊已合併");
+        if (rep.ScoresAdded > 0) rep.Event(L.T($"[lazer → stable] 新增 {rep.ScoresAdded} 筆分數", $"[lazer → stable] 添加 {rep.ScoresAdded} 条分数", $"[lazer → stable] Added {rep.ScoresAdded} scores"));
+        if (rep.ScoresRemoved > 0) rep.Event(L.T($"[stable] 移除 {rep.ScoresRemoved} 筆分數（lazer 已刪除）", $"[stable] 移除 {rep.ScoresRemoved} 条分数（lazer 已删除）", $"[stable] Removed {rep.ScoresRemoved} scores (deleted in lazer)"));
+        if (rep.ScoresImported > 0) rep.Event(L.T($"[stable → lazer] 新增 {rep.ScoresImported} 筆分數", $"[stable → lazer] 添加 {rep.ScoresImported} 条分数", $"[stable → lazer] Added {rep.ScoresImported} scores"));
+        if (rep.ScoresSkippedMods > 0) rep.Event(L.T($"{rep.ScoresSkippedMods} 筆 lazer 分數用了 stable 沒有的 mod，沒有同步到 stable", $"{rep.ScoresSkippedMods} 条 lazer 分数用了 stable 没有的 mod，没有同步到 stable", $"{rep.ScoresSkippedMods} lazer scores use mods stable doesn't have and weren't synced to stable"));
+        if (rep.CollectionsChanged) rep.Event(L.T("[收藏夾] 兩邊已合併", "[收藏夹] 两边已合并", "[collections] Merged both sides"));
         rep.FinishEvents();
 
         st.SavedBytes += rep.Linker.BytesByKind[LinkKind.Hardlink] + rep.Linker.BytesByKind[LinkKind.Reflink];

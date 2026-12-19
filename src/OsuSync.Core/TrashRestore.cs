@@ -39,7 +39,7 @@ public static class TrashRestore
         if (!item.InLazer)
         {
             string dest = System.IO.Path.Combine(item.Skin ? p.Skins : p.Songs, item.Name);
-            if (Directory.Exists(dest)) throw new IOException($"{(item.Skin ? "Skins" : "Songs")} 裡已有「{item.Name}」");
+            if (Directory.Exists(dest)) throw new IOException(L.T($"{(item.Skin ? "Skins" : "Songs")} 裡已有「{item.Name}」", $"{(item.Skin ? "Skins" : "Songs")} 里已有“{item.Name}”", $"{(item.Skin ? "Skins" : "Songs")} already has \"{item.Name}\""));
             Directory.Move(item.Path, dest);
             return;
         }
@@ -52,7 +52,7 @@ public static class TrashRestore
             {
                 var live = new BeatmapImporter(storage, realm)
                            .Import(new ImportTask(item.Path), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
-                if (live == null) throw new IOException($"無法重新匯入「{item.Name}」");
+                if (live == null) throw new IOException(L.T($"無法重新匯入「{item.Name}」", $"无法重新导入“{item.Name}”", $"Couldn't import \"{item.Name}\" again"));
             }
         }
         Directory.Delete(item.Path, true);

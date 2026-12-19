@@ -31,6 +31,7 @@ public class App : Application
         var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
 
         config = AppConfig.Load();
+        L.Set(config.Language);
         if (!config.AutostartInitialized)
         {
             try { Autostart.Enabled = true; } catch (Exception) { } // spec default: on; failure just leaves it off
@@ -56,27 +57,44 @@ public class App : Application
 
     public void ShowWindow()
     {
-        if (window == null)
-        {
-            // First use walks through the folders and the first sync, a page at a time.
-            var w = window = config.Confirmed ? new MainWindow(config, service, Quit) : new Wizard(config, service);
-            w.Closed += (_, _) =>
-            {
-                window = null; // closing the window only hides to tray; the service keeps running
-                if (w is Wizard { Finished: true })
-                {
-                    if (!trayAvailable()) ShowWindow(); // the last page points at the tray icon; without one, the app would seem gone
-                    return;
-                }
-                if (config.CloseHintShown) return;
-                Notifier.Show("osu-sync 會在背景繼續同步。要重新打開或結束，請點系統匣的圖示（或再開一次 osu-sync）。");
-                config.CloseHintShown = true;
-                config.Save();
-            };
-        }
+        // First use walks through the folders and the first sync, a page at a time.
+        window ??= track(config.Confirmed ? new MainWindow(config, service, Quit, relocalize) : new Wizard(config, service, relocalize));
         window.Show();
         window.Activate();
     }
+
+    /// <summary>Windows are built in the language of the moment, so a language change rebuilds the main window in place and relabels the tray.</summary>
+    void relocalize()
+    {
+        relabelTray();
+        if (window is not MainWindow old) return;
+        var fresh = new MainWindow(config, service, Quit, relocalize) { Position = old.Position, Width = old.Width, Height = old.Height };
+        fresh.Tab = old.Tab;
+        window = track(fresh);
+        fresh.Show();
+        old.Close();
+    }
+
+    Window track(Window w)
+    {
+        w.Closed += (_, _) =>
+        {
+            if (window != w) return; // replaced by relocalize
+            window = null; // closing the window only hides to tray; the service keeps running
+            if (w is Wizard { Finished: true })
+            {
+                if (!trayAvailable()) ShowWindow(); // the last page points at the tray icon; without one, the app would seem gone
+                return;
+            }
+            if (config.CloseHintShown) return;
+            Notifier.Show(L.T("osu-sync 會在背景繼續同步。要重新打開或結束，請點系統匣的圖示（或再開一次 osu-sync）。", "osu-sync 会在后台继续同步。要重新打开或结束，请点系统托盘的图标（或再开一次 osu-sync）。", "osu-sync keeps syncing in the background. To open it again or quit, click the tray icon (or start osu-sync again)."));
+            config.CloseHintShown = true;
+            config.Save();
+        };
+        return w;
+    }
+
+    Action relabelTray = () => { };
 
     static bool trayAvailable()
     {
@@ -94,12 +112,18 @@ public class App : Application
     void setupTray(IClassicDesktopStyleApplicationLifetime desktop)
     {
         var menu = new NativeMenu();
-        var open = new NativeMenuItem("開啟 osu-sync");
+        var open = new NativeMenuItem(L.T("開啟 osu-sync", "打开 osu-sync", "Open osu-sync"));
         open.Click += (_, _) => ShowWindow();
-        var sync = new NativeMenuItem("立即同步");
+        var sync = new NativeMenuItem(L.T("立即同步", "立即同步", "Sync now"));
         sync.Click += (_, _) => service.RequestSync();
-        var exit = new NativeMenuItem("結束");
+        var exit = new NativeMenuItem(L.T("結束", "结束", "Quit"));
         exit.Click += (_, _) => Quit();
+        relabelTray = () =>
+        {
+            open.Header = L.T("開啟 osu-sync", "打开 osu-sync", "Open osu-sync");
+            sync.Header = L.T("立即同步", "立即同步", "Sync now");
+            exit.Header = L.T("結束", "结束", "Quit");
+        };
         menu.Items.Add(open);
         menu.Items.Add(sync);
         menu.Items.Add(new NativeMenuItemSeparator());

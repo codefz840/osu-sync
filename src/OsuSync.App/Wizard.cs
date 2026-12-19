@@ -17,6 +17,7 @@ public class Wizard : Window
 {
     readonly AppConfig config;
     readonly SyncService service;
+    readonly Action? relocalize;
     readonly TransitioningContentControl stage = new() { PageTransition = new CrossFade(TimeSpan.FromMilliseconds(250)) };
     readonly StackPanel dots = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 18) };
     int page;
@@ -25,10 +26,12 @@ public class Wizard : Window
     /// <summary>The user went through to the last page and pressed 完成.</summary>
     public bool Finished { get; private set; }
 
-    public Wizard(AppConfig config, SyncService service)
+    /// <param name="relocalize">Relabels the rest of the app (the tray) after the language changed.</param>
+    public Wizard(AppConfig config, SyncService service, Action? relocalize = null)
     {
         this.config = config;
         this.service = service;
+        this.relocalize = relocalize;
         Title = "osu-sync";
         FontFamily = Font;
         Background = B(Look.Background);
@@ -52,9 +55,9 @@ public class Wizard : Window
             timer.Dispose();
             service.Synced -= onSynced;
         };
-        show(0, hello(), padded: false);
+        show(0, hello(out var tick), tick, padded: false);
         // From when it is on screen: building and mapping the window takes about a second of the two.
-        Opened += (_, _) => DispatcherTimer.RunOnce(() => { if (page == 0) showFolders(); }, TimeSpan.FromSeconds(2));
+        Opened += (_, _) => helloUntil = DateTime.UtcNow.AddSeconds(2);
     }
 
     void show(int index, Control content, Action? onTick = null, bool padded = true)
@@ -95,7 +98,10 @@ public class Wizard : Window
 
     // ---- 1. hello ----
 
-    Control hello()
+    DateTime helloUntil = DateTime.MaxValue;
+
+    /// <summary>Moves on by itself after two seconds, unless the user is picking a language: then two seconds after the pick.</summary>
+    Control hello(out Action tick)
     {
         const double w = 600, h = 540;
         var bg = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
@@ -134,19 +140,38 @@ public class Wizard : Window
             return page == 0; // not IsVisible: false until the window is mapped, which would stop it before it starts
         }, TimeSpan.FromMilliseconds(16));
 
-        var center = new StackPanel
+        var panel = new Panel { Children = { bg } };
+        ComboBox picker = null!;
+        void build() // again after a pick, in the new language; the triangles keep drifting
         {
-            Spacing = 14,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Children =
+            if (panel.Children.Count > 1) panel.Children.RemoveAt(1);
+            FontFamily = Font;
+            picker = LanguagePicker(config, () =>
             {
-                new Image { Source = App.drawIcon(false), Width = 88, Height = 88, HorizontalAlignment = HorizontalAlignment.Center },
-                title("歡迎使用 osu-sync"),
-                sub("讓 osu!stable 和 osu!lazer 共用圖譜、成績和收藏夾"),
-            }
-        };
-        return new Panel { Children = { bg, center } };
+                relocalize?.Invoke();
+                helloUntil = DateTime.UtcNow.AddSeconds(2);
+                build();
+            });
+            picker.HorizontalAlignment = HorizontalAlignment.Center;
+            picker.DropDownClosed += (_, _) => helloUntil = DateTime.UtcNow.AddSeconds(2);
+            panel.Children.Add(new StackPanel
+            {
+                Spacing = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new Image { Source = App.drawIcon(false), Width = 88, Height = 88, HorizontalAlignment = HorizontalAlignment.Center },
+                    title(L.T("歡迎使用 osu-sync", "欢迎使用 osu-sync", "Welcome to osu-sync")),
+                    sub(L.T("讓 osu!stable 和 osu!lazer 共用圖譜、成績和收藏夾", "让 osu!stable 和 osu!lazer 共用谱面、成绩和收藏夹", "Let osu!stable and osu!lazer share maps, scores and collections")),
+                    new Border { Height = 4 },
+                    picker,
+                }
+            });
+        }
+        build();
+        tick = () => { if (DateTime.UtcNow >= helloUntil && !picker.IsDropDownOpen) showFolders(); };
+        return panel;
     }
 
     // ---- 2. folders ----
@@ -160,7 +185,7 @@ public class Wizard : Window
     {
         string lazer = config.LazerDir, stable = config.StableDir;
         bool lazerPicked = false, stablePicked = false; // chosen by the user: no longer filled in from a running game
-        var next = big("下一步");
+        var next = big(L.T("下一步", "下一步", "Next"));
         (Border Card, Action<string, bool, bool> Show) stableCard = default, lazerCard = default;
         stableCard = folderCard("osu!stable", d => { stable = d; stablePicked = true; refresh(); });
         lazerCard = folderCard("osu!lazer", d => { lazer = d; lazerPicked = true; refresh(); });
@@ -205,8 +230,8 @@ public class Wizard : Window
                     Spacing = 12,
                     Children =
                     {
-                        title("你的 osu! 在哪裡？"),
-                        sub("已自動找到的會直接填好。找不到的話，打開那個遊戲，這裡會自動填入。"),
+                        title(L.T("你的 osu! 在哪裡？", "你的 osu! 在哪里？", "Where is your osu!?")),
+                        sub(L.T("已自動找到的會直接填好。找不到的話，打開那個遊戲，這裡會自動填入。", "已自动找到的会直接填好。找不到的话，打开那个游戏，这里会自动填入。", "Folders found automatically are filled in already. If one isn't found, open that game and it's filled in here.")),
                         new Border { Height = 4 },
                         stableCard.Card,
                         lazerCard.Card,
@@ -222,10 +247,10 @@ public class Wizard : Window
         var pill = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
         var path = Muted("", 13);
         path.Margin = new Thickness(17, 6, 0, 0);
-        var browse = Btn("瀏覽…");
+        var browse = Btn(L.T("瀏覽…", "浏览…", "Browse…"));
         browse.Click += async (_, _) =>
         {
-            var dirs = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"選擇 {game} 的資料夾" });
+            var dirs = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = L.T($"選擇 {game} 的資料夾", $"选择 {game} 的文件夹", $"Choose the {game} folder") });
             if (dirs.FirstOrDefault()?.TryGetLocalPath() is { } d) picked(d);
         };
         var head = Row(new StackPanel
@@ -238,8 +263,8 @@ public class Wizard : Window
         {
             var c = ok ? Green : Yellow;
             dot.Fill = B(c);
-            pill.Content = Pill(ok ? "已找到" : "等待遊戲開啟…", c);
-            path.Text = ok ? dir : byUser ? $"這個資料夾裡沒有 {game} 的資料：{dir}" : $"打開 {game}，或按「瀏覽…」自己選";
+            pill.Content = Pill(ok ? L.T("已找到", "已找到", "Found") : L.T("等待遊戲開啟…", "等待游戏打开…", "Waiting for the game…"), c);
+            path.Text = ok ? dir : byUser ? L.T($"這個資料夾裡沒有 {game} 的資料：{dir}", $"这个文件夹里没有 {game} 的数据：{dir}", $"No {game} data in this folder: {dir}") : L.T($"打開 {game}，或按「瀏覽…」自己選", $"打开 {game}，或按“浏览…”自己选", $"Open {game}, or pick it with Browse…");
         });
     }
 
@@ -261,7 +286,7 @@ public class Wizard : Window
             Skins.Text = counting ? "···" : skins;
             Count.Text = counting ? "···" : count;
             Count.Foreground = B(counting ? Raised : Fg);
-            Caption.Text = counting ? "計算中" : "個圖譜會加進來";
+            Caption.Text = counting ? L.T("計算中", "计算中", "counting") : L.T("個圖譜會加進來", "个谱面会加进来", "maps will be added");
             Scores.Text = counting ? "···" : scores;
             Collections.Text = counting ? "···" : cols;
             Scores.Foreground = Collections.Foreground = Skins.Foreground = B(counting ? Raised : Fg);
@@ -289,7 +314,7 @@ public class Wizard : Window
                 {
                     new TextBlock { Text = game, FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(accent), HorizontalAlignment = HorizontalAlignment.Center },
                     s.Count, s.Caption, s.From, line(),
-                    kv("成績", s.Scores), kv("收藏夾", s.Collections), kv("skin", s.Skins), line(),
+                    kv(L.T("成績", "成绩", "Scores"), s.Scores), kv(L.T("收藏夾", "收藏夹", "Collections"), s.Collections), kv("skin", s.Skins), line(),
                     s.Space,
                 }
             }
@@ -297,7 +322,7 @@ public class Wizard : Window
         return s;
     }
 
-    static string cols(int added, int updated) => $"新增 {added} · 更新 {updated}";
+    static string cols(int added, int updated) => L.T($"新增 {added} · 更新 {updated}", $"添加 {added} · 更新 {updated}", $"{added} new · {updated} updated");
 
     FirstSyncPreview? started;
     DateTime startedAt;
@@ -312,8 +337,8 @@ public class Wizard : Window
         var heading = title();
         var subtitle = sub();
         var bar = new ProgressBar { Height = 4, MinHeight = 4, Maximum = 1, Foreground = B(Pink), Background = B(Raised) };
-        var stable = side("osu!stable", "來自 lazer", Blue);
-        var lazer = side("osu!lazer", "來自 stable", Pink);
+        var stable = side("osu!stable", L.T("來自 lazer", "来自 lazer", "from lazer"), Blue);
+        var lazer = side("osu!lazer", L.T("來自 stable", "来自 stable", "from stable"), Pink);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,50,*") };
         var arrows = new TextBlock { Text = "⇄", FontSize = 26, Foreground = B(Dim), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(arrows, 1);
@@ -331,14 +356,14 @@ public class Wizard : Window
                     Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = B(Dim), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 7, 0),
                     Child = new TextBlock { Text = "i", FontSize = 10, FontWeight = FontWeight.Bold, Foreground = B(Look.Background), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 },
-                Muted("兩邊在同一顆硬碟，工具會用硬連結節省空間：像圖譜裡的 mp3，stable 和 lazer 兩個位置會指向同一個 mp3，而不是各自存一份。", 11),
+                Muted(L.T("兩邊在同一顆硬碟，工具會用硬連結節省空間：像圖譜裡的 mp3，stable 和 lazer 兩個位置會指向同一個 mp3，而不是各自存一份。", "两边在同一个硬盘，工具会用硬链接节省空间：像谱面里的 mp3，stable 和 lazer 两个位置会指向同一个 mp3，而不是各自存一份。", "Both games are on the same drive, so the tool saves space with hard links: a map's mp3, for example, is one file that both stable and lazer point to, not two copies."), 11),
             }
         };
         DockPanel.SetDock(info.Children[0], Dock.Left);
         var warning = sub();
-        var back = new Button { Content = "‹ 改資料夾", FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
+        var back = new Button { Content = L.T("‹ 改資料夾", "‹ 改文件夹", "‹ Change folders"), FontSize = 13, Background = Brushes.Transparent, Foreground = B(Dim), Padding = new Thickness(0, 4), VerticalAlignment = VerticalAlignment.Center };
         back.Click += (_, _) => showFolders();
-        var start = big("開始同步");
+        var start = big(L.T("開始同步", "开始同步", "Start sync"));
         void go(FirstSyncPreview f)
         {
             started = f;
@@ -367,35 +392,35 @@ public class Wizard : Window
             bar.IsVisible = counting;
             info.IsVisible = !counting && f!.CanLink;
             // Skins only lazer has stay there (the user's choice), so stable gains none on the first sync.
-            stable.Set(f?.ToStable.ToString("N0") ?? "", f?.ScoresToStable is { } a ? $"+{a:N0} 筆" : "", f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : "", "—", counting);
-            lazer.Set(f?.ToLazer.ToString("N0") ?? "", f?.ScoresToLazer is { } b ? $"+{b:N0} 筆" : "", f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : "", $"+{f?.SkinsToLazer ?? 0} 個", counting);
+            stable.Set(f?.ToStable.ToString("N0") ?? "", f?.ScoresToStable is { } a ? L.T($"+{a:N0} 筆", $"+{a:N0} 条", $"+{a:N0}") : "", f?.Collections is { } c ? cols(c.StableNew, c.StableUpdated) : "", "—", counting);
+            lazer.Set(f?.ToLazer.ToString("N0") ?? "", f?.ScoresToLazer is { } b ? L.T($"+{b:N0} 筆", $"+{b:N0} 条", $"+{b:N0}") : "", f?.Collections is { } d ? cols(d.LazerNew, d.LazerUpdated) : "", L.T($"+{f?.SkinsToLazer ?? 0} 個", $"+{f?.SkinsToLazer ?? 0} 个", $"+{f?.SkinsToLazer ?? 0}"), counting);
             warning.Foreground = B(Dim);
             if (counting)
             {
-                heading.Text = "清點兩邊的圖譜…";
+                heading.Text = L.T("清點兩邊的圖譜…", "清点两边的谱面…", "Counting maps on both sides…");
                 bar.Value = service.Counting ?? 0;
-                subtitle.Text = $"正在比對 osu!stable 和 osu!lazer 各缺哪些圖譜 · {bar.Value:P0}";
+                subtitle.Text = L.T($"正在比對 osu!stable 和 osu!lazer 各缺哪些圖譜 · {bar.Value:P0}", $"正在比对 osu!stable 和 osu!lazer 各缺哪些谱面 · {bar.Value:P0}", $"Finding which maps osu!stable and osu!lazer each lack · {bar.Value:P0}");
                 stable.Space.Text = lazer.Space.Text = " ";
-                warning.Text = "同步時先不要開啟 osu!，以免資料不完整。";
+                warning.Text = L.T("同步時先不要開啟 osu!，以免資料不完整。", "同步时先不要打开 osu!，以免数据不完整。", "Don't open osu! while syncing, so no data is lost.");
                 if (service.Stopped) (warning.Text, warning.Foreground) = (service.Status ?? "", B(Red));
                 start.IsEnabled = false;
-                start.Content = "開始同步";
+                start.Content = L.T("開始同步", "开始同步", "Start sync");
                 return;
             }
 
-            heading.Text = "準備好了";
-            subtitle.Text = $"按下「開始同步」後，會把 lazer 的 {f!.ToStable:N0} 個圖譜加進 stable、stable 的 {f.ToLazer:N0} 個加進 lazer，再把兩邊的成績、收藏夾和 skin 互相補齊。";
+            heading.Text = L.T("準備好了", "准备好了", "Ready");
+            subtitle.Text = L.T($"按下「開始同步」後，會把 lazer 的 {f!.ToStable:N0} 個圖譜加進 stable、stable 的 {f.ToLazer:N0} 個加進 lazer，再把兩邊的成績、收藏夾和 skin 互相補齊。", $"按下“开始同步”后，会把 lazer 的 {f!.ToStable:N0} 个谱面加进 stable、stable 的 {f.ToLazer:N0} 个加进 lazer，再把两边的成绩、收藏夹和 skin 互相补齐。", $"Start sync adds lazer's {f.ToStable:N0} maps to stable and stable's {f.ToLazer:N0} to lazer, then fills in scores, collections and skins on both sides.");
             const long headroom = 1L << 30;
-            string space(long bytes, long free) => f.CanLink ? $"大小 {MainWindow.gb(bytes)} · 硬碟剩 {MainWindow.gb(free)}" : $"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}";
+            string space(long bytes, long free) => f.CanLink ? L.T($"大小 {MainWindow.gb(bytes)} · 硬碟剩 {MainWindow.gb(free)}", $"大小 {MainWindow.gb(bytes)} · 硬盘剩 {MainWindow.gb(free)}", $"size {MainWindow.gb(bytes)} · {MainWindow.gb(free)} free") : L.T($"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}", $"需要 {MainWindow.gb(bytes)} · 剩 {MainWindow.gb(free)}", $"needs {MainWindow.gb(bytes)} · {MainWindow.gb(free)} free");
             stable.Space.Text = space(f.BytesToStable, f.FreeStable);
             lazer.Space.Text = space(f.BytesToLazer, f.FreeLazer);
             stable.Space.Foreground = B(f.CanLink || f.BytesToStable + headroom <= f.FreeStable ? Dim : Red);
             lazer.Space.Foreground = B(f.CanLink || f.BytesToLazer + headroom <= f.FreeLazer ? Dim : Red);
             bool running = service.Games.Lazer || service.Games.Stable;
-            if (!f.Fits) (warning.Text, warning.Foreground) = ("空間不夠：請先清出空間再按「重新計算」，或把兩個遊戲放在同一顆硬碟。", B(Red));
-            else warning.Text = "同步時先不要開啟 osu!，以免資料不完整。";
+            if (!f.Fits) (warning.Text, warning.Foreground) = (L.T("空間不夠：請先清出空間再按「重新計算」，或把兩個遊戲放在同一顆硬碟。", "空间不够：请先清出空间再按“重新计算”，或把两个游戏放在同一个硬盘。", "Not enough space: free some up and press Recount, or put both games on the same drive."), B(Red));
+            else warning.Text = L.T("同步時先不要開啟 osu!，以免資料不完整。", "同步时先不要打开 osu!，以免数据不完整。", "Don't open osu! while syncing, so no data is lost.");
             start.IsEnabled = !running || !f.Fits;
-            start.Content = !f.Fits ? "重新計算" : running ? "請先關閉 osu!" : "開始同步";
+            start.Content = !f.Fits ? L.T("重新計算", "重新计算", "Recount") : running ? L.T("請先關閉 osu!", "请先关闭 osu!", "Close osu! first") : L.T("開始同步", "开始同步", "Start sync");
         };
 
         return new DockPanel
@@ -416,12 +441,12 @@ public class Wizard : Window
 
     Control progress(out Action tick)
     {
-        var heading = title("同步中…");
+        var heading = title(L.T("同步中…", "同步中…", "Syncing…"));
         var percent = new TextBlock { FontSize = 44, FontWeight = FontWeight.Bold, Foreground = B(Pink), HorizontalAlignment = HorizontalAlignment.Center };
         var bar = new ProgressBar { Height = 10, MinHeight = 10, Maximum = 1, Foreground = B(Pink), Background = B(Raised), CornerRadius = new CornerRadius(5) };
         var step = sub();
         var eta = sub();
-        var leave = big("在背景繼續", false);
+        var leave = big(L.T("在背景繼續", "在后台继续", "Continue in background"), false);
         leave.Click += (_, _) => Close();
         // shortcut: a lazer import took ~100x a stable link here (3,757 links 9 s, 32 imports 9 s); copying across drives makes the stable side slower, weigh by bytes if that matters.
         const int lazerWeight = 100;
@@ -434,20 +459,20 @@ public class Wizard : Window
                 bool intoStable = p.What.StartsWith("lazer → stable");
                 if (intoStable) toStable = p.Done;
                 else (toStable, toLazer) = (started.ToStable, p.Done);
-                step.Text = intoStable ? $"正在把圖譜加進 osu!stable · {p.Done:N0} / {p.Total:N0}" : $"正在把圖譜匯入 osu!lazer · {p.Done:N0} / {p.Total:N0}";
+                step.Text = intoStable ? L.T($"正在把圖譜加進 osu!stable · {p.Done:N0} / {p.Total:N0}", $"正在把谱面加进 osu!stable · {p.Done:N0} / {p.Total:N0}", $"Adding maps to osu!stable · {p.Done:N0} / {p.Total:N0}") : L.T($"正在把圖譜匯入 osu!lazer · {p.Done:N0} / {p.Total:N0}", $"正在把谱面导入 osu!lazer · {p.Done:N0} / {p.Total:N0}", $"Importing maps into osu!lazer · {p.Done:N0} / {p.Total:N0}");
             }
-            else step.Text = toStable + toLazer > 0 ? "正在同步成績和收藏夾…" : "準備中…";
+            else step.Text = toStable + toLazer > 0 ? L.T("正在同步成績和收藏夾…", "正在同步成绩和收藏夹…", "Syncing scores and collections…") : L.T("準備中…", "准备中…", "Getting ready…");
 
             double done = total == 0 ? 0 : Math.Min(1, (toStable + toLazer * lazerWeight) / (double)total);
             bar.Value = done;
             percent.Text = $"{done:P0}";
             var elapsed = DateTime.UtcNow - startedAt;
-            eta.Text = done > 0 && done < 1 && elapsed.TotalSeconds > 5 ? $"大約還要 {duration(elapsed * ((1 - done) / done))}" : "";
-            heading.Text = "同步中…";
+            eta.Text = done > 0 && done < 1 && elapsed.TotalSeconds > 5 ? L.T($"大約還要 {duration(elapsed * ((1 - done) / done))}", $"大约还要 {duration(elapsed * ((1 - done) / done))}", $"About {duration(elapsed * ((1 - done) / done))} left") : "";
+            heading.Text = L.T("同步中…", "同步中…", "Syncing…");
             step.Foreground = B(Dim);
             if (service.Stopped)
             {
-                heading.Text = "同步暫停了";
+                heading.Text = L.T("同步暫停了", "同步暂停了", "Sync paused");
                 (step.Text, step.Foreground) = (service.Status ?? "", B(Red));
                 eta.Text = "";
             }
@@ -462,13 +487,13 @@ public class Wizard : Window
                 {
                     Spacing = 14,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Children = { heading, percent, bar, step, eta, new Border { Height = 6 }, sub("請先不要開啟 osu!。關掉這個視窗也會在背景繼續，完成時會通知你。") },
+                    Children = { heading, percent, bar, step, eta, new Border { Height = 6 }, sub(L.T("請先不要開啟 osu!。關掉這個視窗也會在背景繼續，完成時會通知你。", "请先不要打开 osu!。关掉这个窗口也会在后台继续，完成时会通知你。", "Please don't open osu! yet. Closing this window keeps the sync going in the background; you'll be notified when it's done.")) },
                 }
             }
         };
     }
 
-    static string duration(TimeSpan t) => t.TotalSeconds < 60 ? $"{Math.Max(1, (int)t.TotalSeconds)} 秒" : $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒";
+    static string duration(TimeSpan t) => t.TotalSeconds < 60 ? L.T($"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} s") : L.T($"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} min {t.Seconds} s");
 
     // ---- 5. done ----
 
@@ -491,9 +516,9 @@ public class Wizard : Window
             Children =
             {
                 new TextBlock { Text = game, FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = B(accent), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) },
-                kv("圖譜", new TextBlock { Text = maps, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
-                kv("成績", new TextBlock { Text = scores, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
-                kv("收藏夾", new TextBlock { Text = collections, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
+                kv(L.T("圖譜", "谱面", "Maps"), new TextBlock { Text = maps, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
+                kv(L.T("成績", "成绩", "Scores"), new TextBlock { Text = scores, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
+                kv(L.T("收藏夾", "收藏夹", "Collections"), new TextBlock { Text = collections, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
                 kv("skin", new TextBlock { Text = skins, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = B(Fg) }),
             }
         }
@@ -511,21 +536,21 @@ public class Wizard : Window
         bool changed = rep.SetsLinked + rep.SetsFed + rep.SetsImported + rep.ScoresAdded + rep.ScoresImported + rep.SkinsChanged > 0 || rep.Collections is { LazerChanged: true } or { StableChanged: true };
         if (!changed && rep.Notices.Count == 0)
         {
-            stack.Children.Add(title("兩邊已經同步好了"));
-            stack.Children.Add(sub("osu!stable 和 osu!lazer 的圖譜、成績和收藏夾都一樣，不用再加任何東西。"));
+            stack.Children.Add(title(L.T("兩邊已經同步好了", "两边已经同步好了", "Already in sync")));
+            stack.Children.Add(sub(L.T("osu!stable 和 osu!lazer 的圖譜、成績和收藏夾都一樣，不用再加任何東西。", "osu!stable 和 osu!lazer 的谱面、成绩和收藏夹都一样，不用再加任何东西。", "osu!stable and osu!lazer have the same maps, scores and collections; nothing to add.")));
         }
         else
         {
-            stack.Children.Add(title("同步完成"));
+            stack.Children.Add(title(L.T("同步完成", "同步完成", "Sync complete")));
             if (started != null)
             {
                 long used = freeBefore - freeSpace();
-                stack.Children.Add(sub($"花了 {duration(DateTime.UtcNow - startedAt)}，" + (used < 50 << 20 ? "幾乎沒有多用空間" : $"多用了 {MainWindow.gb(used)} 空間")));
+                stack.Children.Add(sub(L.T($"花了 {duration(DateTime.UtcNow - startedAt)}，", $"花了 {duration(DateTime.UtcNow - startedAt)}，", $"Took {duration(DateTime.UtcNow - startedAt)}, ") + (used < 50 << 20 ? L.T("幾乎沒有多用空間", "几乎没有多用空间", "using almost no extra space") : L.T($"多用了 {MainWindow.gb(used)} 空間", $"多用了 {MainWindow.gb(used)} 空间", $"using {MainWindow.gb(used)} more space"))));
             }
             var c = rep.Collections;
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,20,*"), Margin = new Thickness(0, 4, 0, 0) };
-            var l = result("osu!stable", Blue, $"+{rep.SetsLinked + rep.SetsFed:N0}", $"+{rep.ScoresAdded:N0} 筆", c == null ? "—" : cols(c.StableNew, c.StableUpdated), $"{rep.SkinsToStable} 個有變動");
-            var r = result("osu!lazer", Pink, $"+{rep.SetsImported:N0}", $"+{rep.ScoresImported:N0} 筆", c == null ? "—" : cols(c.LazerNew, c.LazerUpdated), $"{rep.SkinsToLazer} 個有變動");
+            var l = result("osu!stable", Blue, $"+{rep.SetsLinked + rep.SetsFed:N0}", L.T($"+{rep.ScoresAdded:N0} 筆", $"+{rep.ScoresAdded:N0} 条", $"+{rep.ScoresAdded:N0}"), c == null ? "—" : cols(c.StableNew, c.StableUpdated), L.T($"{rep.SkinsToStable} 個有變動", $"{rep.SkinsToStable} 个有变动", $"{rep.SkinsToStable} changed"));
+            var r = result("osu!lazer", Pink, $"+{rep.SetsImported:N0}", L.T($"+{rep.ScoresImported:N0} 筆", $"+{rep.ScoresImported:N0} 条", $"+{rep.ScoresImported:N0}"), c == null ? "—" : cols(c.LazerNew, c.LazerUpdated), L.T($"{rep.SkinsToLazer} 個有變動", $"{rep.SkinsToLazer} 个有变动", $"{rep.SkinsToLazer} changed"));
             Grid.SetColumn(r, 2);
             grid.Children.Add(l);
             grid.Children.Add(r);
@@ -538,9 +563,9 @@ public class Wizard : Window
             }
         }
         stack.Children.Add(new Border { Height = 4 });
-        stack.Children.Add(sub("之後 osu-sync 會在背景自動同步，要看狀態點系統匣的圖示。"));
+        stack.Children.Add(sub(L.T("之後 osu-sync 會在背景自動同步，要看狀態點系統匣的圖示。", "之后 osu-sync 会在后台自动同步，要看状态点系统托盘的图标。", "From now on osu-sync syncs in the background; click the tray icon to see its status.")));
 
-        var finish = big("完成");
+        var finish = big(L.T("完成", "完成", "Done"));
         finish.Click += (_, _) =>
         {
             Finished = true;
