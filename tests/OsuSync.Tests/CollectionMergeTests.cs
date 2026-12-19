@@ -67,5 +67,6 @@ public class CollectionCountTests
         };
         var r = OsuSync.Core.CollectionSync.Merge(new OsuSync.Core.SyncState(), lazer, stable);
         Assert.Equal((1, 0, 1, 1), (r.LazerNew, r.LazerUpdated, r.StableNew, r.StableUpdated)); // lazer gains stableOnly; stable gains lazerOnly and "b" in both
+        Assert.Equal(3, r.Changed); // each collection counted once, though "both" changes only on one side
     }
 }

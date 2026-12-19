@@ -365,7 +365,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
 
             if (!write)
             {
-                rep.ScoresAdded++;
+                rep.ScoresWaiting++;
                 continue;
             }
 

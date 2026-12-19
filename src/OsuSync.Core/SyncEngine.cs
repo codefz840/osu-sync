@@ -47,7 +47,7 @@ public class SyncEngine(SyncPaths p)
             return files.Sum(f => new FileInfo(f) is { Exists: true } fi ? fi.Length : 0);
         });
         return new FirstSyncPreview(p.PairId, toStable.Count, toLazer.Count, canLink, size(toStable), size(toLazer),
-            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresAdded, plan.ImportScores.Count, cols);
+            new DriveInfo(p.StableDir).AvailableFreeSpace, new DriveInfo(p.LazerDir).AvailableFreeSpace, rep.ScoresWaiting, plan.ImportScores.Count, cols);
     }
 
     /// <summary>Whether files can be shared between the two folders (same filesystem with reflinks or hardlinks), by trying it on a scratch file.</summary>
@@ -108,9 +108,21 @@ public class SyncEngine(SyncPaths p)
                     rep.CollectionsChanged = collections.LazerChanged || collections.StableChanged;
                 }
             }
+            else l2s.Scores(write: false); // counted for the status only
+
+            if (collections == null) // a game is running: count what will merge once both are closed, then put the state back
+            {
+                var saved = JsonSerializer.Deserialize<Dictionary<string, CollectionState>>(JsonSerializer.Serialize(st.Collections))!;
+                var (_, stableCols) = File.Exists(p.CollectionDb) ? CollectionDb.Read(p.CollectionDb) : (0, new List<StableCollection>());
+                rep.CollectionsWaiting = CollectionSync.Merge(st, lz.Realm.All<BeatmapCollection>().ToList().Select(c => (c.Name, (IEnumerable<string>)c.BeatmapMD5Hashes.ToList())), stableCols).Changed;
+                st.Collections = saved;
+            }
 
             var s2l = new StableToLazer(p, st, rep);
-            var plan = s2l.Plan(lz, stableMaps, stableScores, collections, lazerRunning);
+            // While stable runs its scores.db is read only to count: it may be stale, so nothing is imported from it.
+            var plan = s2l.Plan(lz, stableMaps, stableScores ?? (stableRunning && File.Exists(p.ScoresDb) ? ScoresDb.Read(p.ScoresDb).ByBeatmap : null), collections, lazerRunning);
+            int scoresToLazer = stableRunning || lazerRunning ? plan.ImportScores.Count : 0;
+            if (stableRunning) plan.ImportScores.Clear();
             if (!lazerRunning)
             {
                 if (plan.Any && !s2l.Apply(plan, lazerTrash, () => GameDetector.Detect(p.StableDir).Lazer))
@@ -130,6 +142,10 @@ public class SyncEngine(SyncPaths p)
             }
 
             if (!stableRunning) l2s.DedupeFed();
+
+            rep.ScoresWaiting += scoresToLazer;
+            rep.WaitsForLazer = rep.PendingForLazer > 0 || lazerRunning && scoresToLazer + rep.CollectionsWaiting > 0;
+            rep.WaitsForStable = stableRunning && rep.ScoresWaiting + rep.CollectionsWaiting > 0;
         }
 
         if (rep.ScoresAdded > 0) rep.Event($"[lazer → stable] 新增 {rep.ScoresAdded} 筆分數");

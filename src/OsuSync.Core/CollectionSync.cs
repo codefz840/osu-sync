@@ -13,6 +13,8 @@ public class CollectionResult
     public bool LazerChanged, StableChanged;
     /// <summary>Collections each side gains, and existing ones whose maps change, for the user.</summary>
     public int LazerNew, LazerUpdated, StableNew, StableUpdated;
+    /// <summary>Collections that change on either side.</summary>
+    public int Changed;
 }
 
 /// <summary>Merges same-named collections across both games. Only run when both are closed (each side is written).</summary>
@@ -43,8 +45,10 @@ public static class CollectionSync
             else if (inL && !newL.SetEquals(curL)) result.LazerUpdated++;
             if (!inS && newS.Count > 0) result.StableNew++;
             else if (inS && !newS.SetEquals(curS)) result.StableUpdated++;
-            result.LazerChanged |= !newL.SetEquals(curL) || (!inL && newL.Count > 0) || m.DeleteInLazer;
-            result.StableChanged |= !newS.SetEquals(curS) || (!inS && newS.Count > 0) || m.DeleteInStable;
+            bool lc = !newL.SetEquals(curL) || m.DeleteInLazer, sc = !newS.SetEquals(curS) || m.DeleteInStable;
+            result.LazerChanged |= lc;
+            result.StableChanged |= sc;
+            if (lc || sc) result.Changed++;
         }
 
         // Collections gone from both games need no state.

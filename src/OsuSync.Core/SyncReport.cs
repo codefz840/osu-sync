@@ -10,6 +10,9 @@ public class SyncReport
 
     /// <summary>stable folders waiting for lazer to close before they can be imported.</summary>
     public int PendingForLazer;
+    /// <summary>Scores and collections a running game kept from syncing this pass, and which game has to close for them.</summary>
+    public int ScoresWaiting, CollectionsWaiting;
+    public bool WaitsForLazer, WaitsForStable;
     /// <summary>A game was opened during the pass, so part of it waits for that game to close.</summary>
     public bool Interrupted;
     /// <summary>(what, done, total) as beatmap sets are added, for whoever shows progress.</summary>

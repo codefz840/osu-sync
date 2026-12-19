@@ -219,10 +219,12 @@ public sealed class SyncService : IDisposable
 
     static string status(SyncReport rep)
     {
-        string head = rep.PendingForLazer > 0
-            ? $"⏳ 有 {rep.PendingForLazer} 個 stable 新圖譜等 lazer 關閉後匯入（{DateTime.Now:HH:mm}）"
-            : $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
-        return head;
+        var waiting = new[] { (rep.PendingForLazer, "圖譜 {0} 個"), (rep.ScoresWaiting, "分數 {0} 筆"), (rep.CollectionsWaiting, "收藏夾 {0} 個") }
+            .Where(w => w.Item1 > 0).Select(w => string.Format(w.Item2, w.Item1)).ToList();
+        if (waiting.Count == 0) return $"✔ lazer 與 stable 已同步（{DateTime.Now:HH:mm}）";
+        string who = rep.WaitsForLazer && rep.WaitsForStable ? "lazer 和 stable" : rep.WaitsForLazer ? "lazer" : "stable";
+        // The status page shows the part before "：" as the headline and the counts under it.
+        return $"⏳ 等 {who} 關閉後同步（{DateTime.Now:HH:mm}）：{string.Join(" · ", waiting)}";
     }
 
     static string signature(SyncPaths p) => string.Join('|',
