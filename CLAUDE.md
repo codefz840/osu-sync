@@ -16,7 +16,7 @@ dotnet run --project spike -- <lazer> <stable> <data-dir> true|false true|false 
 dotnet publish src/OsuSync.App -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/linux-x64
 ```
 
-Use `-r win-x64` to cross-build the Windows exe on Linux. Build output does not go in the repo: `Directory.Build.props` sends it to `~/.cache/osu-sync/build/<project>/` (on Windows, `%LOCALAPPDATA%/osu-sync-build`), because the repo sits on an ntfs-3g share.
+Use `-r win-x64` to cross-build the Windows exe on Linux. After a change the user runs, publish both RIDs to a scratch folder, then copy each file into `dist/<rid>/` under a temporary name and `mv` it over the old one: the user may have the old one running. Build output does not go in the repo: `Directory.Build.props` sends it to `~/.cache/osu-sync/build/<project>/` (on Windows, `%LOCALAPPDATA%/osu-sync-build`), because the repo sits on an ntfs-3g share.
 
 ## Layout
 
@@ -42,3 +42,30 @@ Use `-r win-x64` to cross-build the Windows exe on Linux. Build output does not 
 
 - Comments explain *why*. Known limitations are marked `// shortcut: <limit>, <when to upgrade>`.
 - Commit subjects are one imperative sentence describing the user-visible behavior, with no prefix.
+
+## README screenshots
+
+`docs/images/*.png` are taken by `tools/docshots/run.sh` (not part of `osu-sync.slnx`). Use it and nothing else, and always retake all eight at once, so every picture comes from the same data and the numbers agree from page to page (599 maps in "ready" must be 599 in "progress" and "done").
+
+- The script copies both games with `cp -a --reflink=always` into a temporary folder in `~`, runs the real `Wizard` and `MainWindow` with Avalonia.Headless on the copy (`OSU_SYNC_DATA` points at a temporary data folder), saves the PNGs at 2× into `docs/images`, and deletes the copy. The real game folders are only read. It needs a reflink filesystem (btrfs, xfs).
+- Before the windows open, it makes differences on the copy, so the counts are not zero: 600 sets removed from stable, 6 marked deleted in lazer, a png changed in 3 skins both games have.
+- UI language is forced to `zh-Hant`. Test paths are shown as `~/.local/share/osu` and `~/.local/share/osu-wine/osu!`, so the user's name never appears.
+- After it runs, look at every PNG before committing. Check that the counts agree between pages, that no picture catches a page mid cross-fade, and that no red error text shows.
+- If it prints a sync error, that is a real bug in the app: fix the app, not the script.
+- What it already handles, in case you change it:
+  - Headless never advances the render clock by itself. `pump` calls `AvaloniaHeadlessPlatform.ForceRenderTimerTick()`, or cross-fades never finish.
+  - The sync reports progress in bursts too fast to catch, so the progress shot pins `SyncService.Progress` at half of the phase.
+  - Replacing the paths re-runs the folder checks. `snap` writes back only the values those checks changed. Writing back every value would pin inherited colors: tab headers kept the old selection's color.
+- If a page changes, update the script's clicks and button texts with it.
+
+## Working with the user
+
+- Reply in Traditional Chinese, including short progress notes between steps. A beatmap set is 「圖譜」, never 「圖組」.
+- Once a plan is agreed, keep working through the steps without stopping. Stop only for a decision that is really theirs, ask it, then continue. Commits are approved. Push `main` to origin (a public GitHub repo) when the work is done. Ask before anything else outward-facing, such as a GitHub release.
+- When a feature or design is being discussed, ask one question at a time (一題一問), with lettered options and your recommendation. For user-perspective UI review details, decide yourself and report what you decided.
+- UI: good-looking, as simple as possible, with a little of osu!lazer's style. For a new screen or flow, show a mockup page by page and get it confirmed before building. Windows are small, so keep lists dense: one line per item.
+- Never run `sudo`. Give the user the command and let them run it.
+- Never test on the real game folders (`~/.local/share/osu`, `~/.local/share/osu-wine/osu!`) or the real data folder (`~/.local/share/osu-sync`). Test on `cp -a --reflink=always` copies with `OSU_SYNC_DATA` set, test end to end yourself, and delete the copies afterwards.
+- `README.md` stays non-technical: intro, requirements, how to use with screenshots. Rules go in `docs/sync-rules.md`.
+- Several Claude sessions may work in this checkout at once. Stage only the files you changed (`git add <paths>`, not `git add -A`), or you will commit another session's unfinished work.
+
