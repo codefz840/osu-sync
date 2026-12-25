@@ -22,6 +22,9 @@ public class SyncReport
     public bool Interrupted;
     /// <summary>(what, done, total) as beatmap sets are added, for whoever shows progress.</summary>
     public Action<string, int, int>? Progress;
+    /// <summary>Cancelled when the user pauses: loops over many items stop before the next one, and what is done so far is kept.</summary>
+    public CancellationToken Pause;
+    public bool Paused => Pause.IsCancellationRequested;
     public long TotalSavedBytes;
     /// <summary>Technical detail, kept only in debug.log.</summary>
     public readonly List<string> Log = new();
@@ -60,6 +63,19 @@ public class SyncReport
         }
         Events.InsertRange(0, lines);
         setEvents.Clear();
+    }
+
+    /// <summary>Adds the counts of the paused pass this one continued, so the result covers both.</summary>
+    public void Include(SyncReport earlier)
+    {
+        SetsLinked += earlier.SetsLinked;
+        SetsFed += earlier.SetsFed;
+        SetsImported += earlier.SetsImported;
+        ScoresAdded += earlier.ScoresAdded;
+        ScoresImported += earlier.ScoresImported;
+        SkinsToStable += earlier.SkinsToStable;
+        SkinsToLazer += earlier.SkinsToLazer;
+        if (Collections is not ({ LazerChanged: true } or { StableChanged: true })) Collections = earlier.Collections ?? Collections;
     }
 
     /// <summary>The last pass that changed anything (this one or an earlier one), from the state.</summary>

@@ -59,6 +59,12 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             string folder = Path.GetFileName(dir);
             if (ours.Contains(folder) || st.StableFoldersInLazer.ContainsKey(folder) || st.KnownStableFolders.Contains(folder)) continue;
 
+            if (st.FailedStableFolders.TryGetValue(folder, out var failedAt))
+            {
+                if (failedAt == newestWrite(dir)) continue;
+                st.FailedStableFolders.Remove(folder);
+            }
+
             // Folders stable hasn't scanned yet aren't in osu!.db: read their .osu files ourselves.
             List<string> md5s;
             int setId;
@@ -125,7 +131,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             foreach (var s in stableScores.Values.SelectMany(l => l))
             {
                 string name = StableScoreFiles.ReplayFileName(s);
-                if (written.Contains(name) || st.StableScoresInLazer.ContainsKey(name)) continue;
+                if (written.Contains(name) || st.StableScoresInLazer.ContainsKey(name) || st.FailedStableScores.Contains(name)) continue;
                 if (lazerScores.Contains((s.BeatmapMd5!, s.Timestamp / TimeSpan.TicksPerSecond))) continue;
                 if (!File.Exists(Path.Combine(p.ReplayDir, name))) continue;
                 if (!lazerMd5.Contains(s.BeatmapMd5!) && !incomingMd5.Contains(s.BeatmapMd5!)) continue; // no beatmap in lazer to attach it to
@@ -204,10 +210,12 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         foreach (string folder in plan.ImportFolders)
         {
             if (stopped()) return false;
+            if (rep.Paused) break;
             rep.Progress?.Invoke(L.T("stable → lazer 匯入圖譜", "stable → lazer 导入谱面", "stable → lazer importing maps"), done++, total);
-            var live = importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
+            var live = tryImport(folder, () => importer.Import(new ImportTask(Path.Combine(p.Songs, folder)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult());
             if (live == null)
             {
+                failed(folder);
                 rep.Event(L.T($"⚠ [stable → lazer] 匯入失敗：{folder}", $"⚠ [stable → lazer] 导入失败：{folder}", $"⚠ [stable → lazer] Import failed: {folder}"));
                 continue;
             }
@@ -228,6 +236,7 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
         foreach (var (folder, id) in plan.UpdateSets)
         {
             if (stopped()) return false;
+            if (rep.Paused) break;
             rep.Progress?.Invoke(L.T("stable → lazer 匯入圖譜", "stable → lazer 导入谱面", "stable → lazer importing maps"), done++, total);
             var original = realm.Run(r =>
             {
@@ -240,9 +249,10 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             string dir = Path.Combine(p.Songs, folder);
             // lazer's own update path: carries over date added, collections and scores of unchanged difficulties.
             // shortcut: it copies changed files instead of hardlinking; updates usually only change small .osu files.
-            var live = importer.ImportAsUpdate(new ProgressNotification(), new ImportTask(dir), original).GetAwaiter().GetResult();
+            var live = tryImport(folder, () => importer.ImportAsUpdate(new ProgressNotification(), new ImportTask(dir), original).GetAwaiter().GetResult());
             if (live == null)
             {
+                failed(folder);
                 rep.Event(L.T($"⚠ [stable → lazer] 更新失敗：{folder}", $"⚠ [stable → lazer] 更新失败：{folder}", $"⚠ [stable → lazer] Update failed: {folder}"));
                 continue;
             }
@@ -271,8 +281,11 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
             var scoreImporter = new StableScoreImporter(rulesets, storage, realm);
             foreach (var s in plan.ImportScores)
             {
+                if (rep.Paused) break;
                 string name = StableScoreFiles.ReplayFileName(s);
-                var live = scoreImporter.Import(new ImportTask(Path.Combine(p.ReplayDir, name)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult();
+                bool broken = false;
+                var live = tryImport(name, () => scoreImporter.Import(new ImportTask(Path.Combine(p.ReplayDir, name)), new ImportParameters { Batch = true, PreferHardLinks = true }).GetAwaiter().GetResult(), () => broken = true);
+                if (broken) st.FailedStableScores.Add(name);
                 if (live == null) continue; // beatmap not in lazer yet: retried next run
                 st.StableScoresInLazer[name] = live.ID;
                 rep.ScoresImported++;
@@ -288,9 +301,30 @@ public class StableToLazer(SyncPaths p, SyncState st, SyncReport rep)
     /// <summary>Keeps a restorable copy of a lazer set about to be deleted: hardlinks of its files laid out as a stable folder (re-importable).</summary>
     void keepCopy(BeatmapSetInfo set, string folder, Trash lazerTrash)
     {
-        foreach (var f in set.Files)
+        foreach (var f in set.Files.Where(f => File.Exists(LazerSnapshot.BlobPath(p.LazerDir, f.File.Hash)))) // lazer may have lost some
             rep.Linker.Link(LazerSnapshot.BlobPath(p.LazerDir, f.File.Hash), Path.Combine(lazerTrash.BatchDir, folder, f.Filename));
     }
+
+    /// <summary>One broken map or replay must not stop the rest; null when it can't be imported. Trouble with the drive or the database still ends the pass.</summary>
+    T? tryImport<T>(string name, Func<T?> import, Action? broken = null) where T : class
+    {
+        try { return import(); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or EndOfStreamException or not (IOException or Realms.Exceptions.RealmException))
+        {
+            rep.Add($"{name}: {e}");
+            broken?.Invoke();
+            return null;
+        }
+    }
+
+    void failed(string folder)
+    {
+        string dir = Path.Combine(p.Songs, folder);
+        if (Directory.Exists(dir)) st.FailedStableFolders[folder] = newestWrite(dir);
+    }
+
+    static DateTime newestWrite(string dir) => new DirectoryInfo(dir).EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Select(f => f.LastWriteTimeUtc)
+                                                                    .Append(Directory.GetLastWriteTimeUtc(dir)).Max();
 
     static int osuSetId(string path) => osuId(path, "BeatmapSetID:");
 
@@ -346,7 +380,9 @@ class StableScoreImporter(RulesetStore rulesets, Storage storage, RealmAccess re
             var info = r.All<BeatmapInfo>().Where(b => b.MD5Hash == md5Hash).AsEnumerable().FirstOrDefault(b => b.BeatmapSet?.DeletePending == false);
             if (info == null) throw new BeatmapNotFoundException(md5Hash);
 
-            using var reader = new LineBufferedReader(File.OpenRead(LazerSnapshot.BlobPath(storage.GetFullPath("."), info.Hash)));
+            string blob = LazerSnapshot.BlobPath(storage.GetFullPath("."), info.Hash);
+            if (!File.Exists(blob)) throw new BeatmapNotFoundException(md5Hash); // lazer lost it: retried once it's downloaded again
+            using var reader = new LineBufferedReader(File.OpenRead(blob));
             var beatmap = Decoder.GetDecoder<Beatmap>(reader).Decode(reader);
             beatmap.BeatmapInfo = info.Detach();
             return new FlatWorkingBeatmap(beatmap);

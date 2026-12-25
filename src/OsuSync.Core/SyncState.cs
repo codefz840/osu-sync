@@ -59,6 +59,13 @@ public class SyncState
     /// <summary>Bytes the tool placed as links instead of copies, for the "space saved" figure.</summary>
     public long SavedBytes { get; set; }
 
+    /// <summary>lazer sets left out of stable because lazer lost some of their files: warned about once, checked again every pass.</summary>
+    public HashSet<Guid> IncompleteLazerSets { get; set; } = new();
+    /// <summary>stable folders lazer couldn't import, with their newest write time then: tried again only once something in them changes.</summary>
+    public Dictionary<string, DateTime> FailedStableFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Replays lazer couldn't read (by file name, which names one play): not tried again.</summary>
+    public HashSet<string> FailedStableScores { get; set; } = new();
+
     static readonly JsonSerializerOptions json = new() { WriteIndented = true };
 
     public static SyncState Load(string path) =>

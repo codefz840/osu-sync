@@ -464,17 +464,43 @@ public class Wizard : Window
         var eta = sub();
         var leave = big(L.T("在背景繼續", "在后台继续", "Continue in background"), false);
         leave.Click += (_, _) => Close();
+        var pause = big(L.T("暫停", "暂停", "Pause"), false);
+        pause.Click += (_, _) =>
+        {
+            if (service.Syncing) service.Pause();
+            else service.Resume();
+            update();
+        };
+        DateTime? pausedAt = null;
+        var note = sub(L.T("請先不要開啟 osu!。關掉這個視窗也會在背景繼續，完成時會通知你。", "请先不要打开 osu!。关掉这个窗口也会在后台继续，完成时会通知你。", "Please don't open osu! yet. Closing this window keeps the sync going in the background; you'll be notified when it's done."));
         // shortcut: a lazer import took ~100x a stable link here (3,757 links 9 s, 32 imports 9 s); copying across drives makes the stable side slower, weigh by bytes if that matters.
         const int lazerWeight = 100;
         int total = started!.ToStable + started.ToLazer * lazerWeight, toStable = 0, toLazer = 0;
 
         tick = () =>
         {
+            pause.Content = service.Paused ? L.T("繼續", "继续", "Resume") : L.T("暫停", "暂停", "Pause");
+            pause.IsEnabled = service.Paused != service.Syncing; // not while finishing the item at hand, nor before the pass starts
+            leave.IsVisible = note.IsVisible = !service.Paused;
+            if (service.Paused)
+            {
+                pausedAt ??= DateTime.UtcNow;
+                heading.Text = service.Syncing ? L.T("正在暫停…", "正在暂停…", "Pausing…") : L.T("同步暫停了", "同步暂停了", "Sync paused");
+                step.Text = service.Syncing ? L.T("先完成手上這一項", "先完成手上这一项", "Finishing the current item") : L.T("已經同步的會留著，按「繼續」接著同步剩下的", "已经同步的会留着，按“继续”接着同步剩下的", "What was synced stays. Press Resume to sync the rest");
+                eta.Text = "";
+                return;
+            }
+            if (pausedAt is { } since) // the wait doesn't count as time spent
+            {
+                startedAt += DateTime.UtcNow - since;
+                pausedAt = null;
+            }
             if (service.Progress is { } p)
             {
                 bool intoStable = p.What.StartsWith("lazer → stable");
-                if (intoStable) toStable = p.Done;
-                else (toStable, toLazer) = (started.ToStable, p.Done);
+                // Counted from the end: after a pause the pass only counts the sets that were left.
+                if (intoStable) toStable = Math.Max(0, started.ToStable - (p.Total - p.Done));
+                else (toStable, toLazer) = (started.ToStable, Math.Max(0, started.ToLazer - (p.Total - p.Done)));
                 step.Text = intoStable ? L.T($"正在把圖譜加進 osu!stable · {p.Done:N0} / {p.Total:N0}", $"正在把谱面加进 osu!stable · {p.Done:N0} / {p.Total:N0}", $"Adding maps to osu!stable · {p.Done:N0} / {p.Total:N0}") : L.T($"正在把圖譜匯入 osu!lazer · {p.Done:N0} / {p.Total:N0}", $"正在把谱面导入 osu!lazer · {p.Done:N0} / {p.Total:N0}", $"Importing maps into osu!lazer · {p.Done:N0} / {p.Total:N0}");
             }
             else step.Text = toStable + toLazer > 0 ? L.T("正在同步成績和收藏夾…", "正在同步成绩和收藏夹…", "Syncing scores and collections…") : L.T("準備中…", "准备中…", "Getting ready…");
@@ -498,23 +524,28 @@ public class Wizard : Window
         {
             Children =
             {
-                bottom(new Border { Margin = new Thickness(0, 10, 0, 0), Child = leave }),
+                bottom(new Border { Margin = new Thickness(0, 10, 0, 0), Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Children = { pause, leave } } }),
                 new StackPanel
                 {
                     Spacing = 14,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Children = { heading, percent, bar, step, eta, new Border { Height = 6 }, sub(L.T("請先不要開啟 osu!。關掉這個視窗也會在背景繼續，完成時會通知你。", "请先不要打开 osu!。关掉这个窗口也会在后台继续，完成时会通知你。", "Please don't open osu! yet. Closing this window keeps the sync going in the background; you'll be notified when it's done.")) },
+                    Children = { heading, percent, bar, step, eta, new Border { Height = 6 }, note },
                 }
             }
         };
     }
 
-    static string duration(TimeSpan t) => t.TotalSeconds < 60 ? L.T($"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} s") : L.T($"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} min {t.Seconds} s");
+    internal static string duration(TimeSpan t) => t.TotalSeconds < 60 ? L.T($"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} 秒", $"{Math.Max(1, (int)t.TotalSeconds)} s") : L.T($"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒", $"{(int)t.TotalMinutes} min {t.Seconds} s");
 
     // ---- 5. done ----
 
+    SyncReport? soFar;
+
     void onSynced(SyncReport rep) => Dispatcher.UIThread.Post(() =>
     {
+        if (soFar != null) rep.Include(soFar);
+        soFar = rep;
+        if (rep.Paused) return; // still on the progress page; the result comes once the rest is done
         // Page 3 too: with nothing to confirm (or a pair synced before) the pass runs without the start button.
         if (page is 2 or 3) show(4, done(rep));
     });

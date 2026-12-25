@@ -115,7 +115,7 @@ public class App : Application
         var open = new NativeMenuItem(L.T("開啟 osu-sync", "打开 osu-sync", "Open osu-sync"));
         open.Click += (_, _) => ShowWindow();
         var sync = new NativeMenuItem(L.T("立即同步", "立即同步", "Sync now"));
-        sync.Click += (_, _) => service.RequestSync();
+        sync.Click += (_, _) => service.Resume();
         var exit = new NativeMenuItem(L.T("結束", "结束", "Quit"));
         exit.Click += (_, _) => Quit();
         relabelTray = () =>

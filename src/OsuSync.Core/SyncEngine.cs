@@ -107,11 +107,12 @@ public class SyncEngine(SyncPaths p)
 
     /// <param name="skinChoices">The user's picks for skins that differed (true: keep stable's), kept in the state until applied.</param>
     /// <param name="items">Categories turned off are skipped whole, deletions included.</param>
+    /// <param name="pause">Cancelled: stops after the item at hand, keeps what is done, and leaves the rest to the next pass.</param>
     public SyncReport Run(bool lazerRunning, bool stableRunning, Action<string, int, int>? progress = null, IReadOnlyDictionary<string, bool>? skinChoices = null,
-                          SyncItems items = SyncItems.All)
+                          SyncItems items = SyncItems.All, CancellationToken pause = default)
     {
         bool maps = items.HasFlag(SyncItems.Beatmaps), scores = items.HasFlag(SyncItems.Scores), cols = items.HasFlag(SyncItems.Collections), skins = items.HasFlag(SyncItems.Skins);
-        var rep = new SyncReport { Progress = progress };
+        var rep = new SyncReport { Progress = progress, Pause = pause };
         var st = SyncState.Load(p.StatePath);
         foreach (var (folder, stableWins) in skinChoices ?? new Dictionary<string, bool>()) st.SkinChoices[folder] = stableWins;
         var stableTrash = new Trash(p.StableDir);
@@ -127,6 +128,9 @@ public class SyncEngine(SyncPaths p)
             if (maps) l2s.Beatmaps(stableMaps, stableRunning, stableRunning ? GameFeeder.ForStable(p.StableDir) : null);
             var sharedOnly = maps ? null : stableMaps.Select(m => m.Md5).ToHashSet(); // without beatmaps, scores only for maps stable has
 
+            bool register = maps; // also when paused: maps already added should show up in stable
+            if (rep.Paused) maps = scores = cols = skins = false;
+
             Dictionary<string, List<StableScore>>? stableScores = null;
             CollectionResult? collections = null;
             Dictionary<string, CollectionState>? collectionBase = null;
@@ -138,7 +142,7 @@ public class SyncEngine(SyncPaths p)
             }
             if (!stableRunning)
             {
-                if (maps) l2s.RegisterInOsuDb(stableMaps);
+                if (register) l2s.RegisterInOsuDb(stableMaps);
                 if (scores)
                 {
                     l2s.Scores(onlyMaps: sharedOnly);

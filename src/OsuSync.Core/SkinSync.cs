@@ -227,7 +227,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
             {
                 var skin = r.Find<SkinInfo>(id);
                 if (skin == null) return;
-                foreach (var f in skin.Files) rep.Linker.Link(LazerSnapshot.BlobPath(p.LazerDir, f.File.Hash), Path.Combine(lazerTrash.BatchDir, "Skins", folder, f.Filename));
+                foreach (var f in skin.Files.Where(f => File.Exists(LazerSnapshot.BlobPath(p.LazerDir, f.File.Hash)))) rep.Linker.Link(LazerSnapshot.BlobPath(p.LazerDir, f.File.Hash), Path.Combine(lazerTrash.BatchDir, "Skins", folder, f.Filename));
                 skin.DeletePending = true;
             });
             st.Skins.Remove(folder);
@@ -237,6 +237,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
 
         foreach (var u in lazerUpdates)
         {
+            if (rep.Paused) return; // the rest is planned again by the next pass
             realm.Write(r =>
             {
                 var skin = r.Find<SkinInfo>(u.Skin);
@@ -244,7 +245,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
                 foreach (var c in u.Changes)
                 {
                     var usage = skin.Files.AsEnumerable().FirstOrDefault(f => key(f.Filename) == c.Key);
-                    if (usage != null) rep.Linker.Link(LazerSnapshot.BlobPath(p.LazerDir, usage.File.Hash), Path.Combine(lazerTrash.BatchDir, "skin-files", u.Folder, c.Key));
+                    if (usage != null && File.Exists(LazerSnapshot.BlobPath(p.LazerDir, usage.File.Hash))) rep.Linker.Link(LazerSnapshot.BlobPath(p.LazerDir, usage.File.Hash), Path.Combine(lazerTrash.BatchDir, "skin-files", u.Folder, c.Key));
                     if (c.Delete)
                     {
                         if (usage != null) files.DeleteFile(skin, usage, r);
@@ -267,6 +268,7 @@ public class SkinSync(SyncPaths p, SyncState st, SyncReport rep)
 
         foreach (string folder in lazerImports)
         {
+            if (rep.Paused) return;
             string dir = Path.Combine(p.Skins, folder);
             var id = Import(storage, realm, dir, folder);
             st.SkinsFedToLazer.Remove(folder);

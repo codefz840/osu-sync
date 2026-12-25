@@ -59,6 +59,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         int done = 0;
         foreach (var (set, folder) in toAdd)
         {
+            if (rep.Paused) break;
             rep.Progress?.Invoke(L.T("lazer → stable 新增圖譜", "lazer → stable 添加谱面", "lazer → stable adding maps"), done++, toAdd.Count);
             if (feed && feedOne(set, folder, feedStable!)) continue;
             feed = false; // stable didn't take it: link this and the rest
@@ -103,6 +104,7 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
         var fromStable = st.StableFoldersInLazer.Values.ToHashSet();
         var fedToLazer = st.FedToLazer.Values.SelectMany(x => x).ToHashSet(); // claimed by stable→lazer once lazer has them
         var toAdd = new List<(BeatmapSetInfo Set, string Folder)>();
+        st.IncompleteLazerSets.IntersectWith(sets.Select(s => s.ID));
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // two lazer sets can share a name (same set imported twice)
         foreach (var set in sets)
         {
@@ -120,6 +122,16 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 rep.Add(L.T($"跳過（stable 已有同名資料夾）：{folder}", $"跳过（stable 已有同名文件夹）：{folder}", $"Skipped (stable already has a folder with this name): {folder}"));
                 continue;
             }
+            if (set.Files.FirstOrDefault(f => !File.Exists(lz.FilePath(f.File.Hash))) is { } missing)
+            {
+                if (st.IncompleteLazerSets.Add(set.ID))
+                {
+                    rep.SetEvent(L.T("⚠ [lazer → stable] 未同步，lazer 缺少它的檔案（在 lazer 重新下載後會自動補上）", "⚠ [lazer → stable] 未同步，lazer 缺少它的文件（在 lazer 重新下载后会自动补上）", "⚠ [lazer → stable] Not synced, lazer lost some of its files (download it again in lazer and it syncs)"), folder);
+                    rep.Add($"missing in lazer's store: {missing.Filename} ({missing.File.Hash})");
+                }
+                continue;
+            }
+            st.IncompleteLazerSets.Remove(set.ID);
             toAdd.Add((set, folder));
         }
         return toAdd;
@@ -180,12 +192,13 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
                 foreach (var f in set.Files)
                 {
                     string path = Path.Combine(p.Songs, folder, f.Filename), blob = lz.FilePath(f.File.Hash);
-                    if (!File.Exists(path) || !File.Exists(blob) || Linker.Shares(blob, path) || Linker.LinkCount(blob) >= Linker.MaxLinks) continue;
+                    var info = new FileInfo(path);
+                    if (!info.Exists || !File.Exists(blob) || Linker.Shares(blob, path) || Linker.LinkCount(blob) >= Linker.MaxLinks) continue;
                     using (var fs = File.OpenRead(path))
                         if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fs)) != f.File.Hash) continue;
-                    candidates.Add(new Dedupe.Candidate(path, blob, new FileInfo(path).Length));
+                    candidates.Add(new Dedupe.Candidate(path, blob, info.Length, info.LastWriteTimeUtc));
                 }
-                long saved = Dedupe.Swap(rep.Linker, candidates);
+                long saved = Dedupe.Swap(rep.Linker, candidates).Saved;
                 if (saved > 0) rep.Add(L.T($"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）", $"去重：{folder}（省下 {saved / 1048576.0:0.0} MB）", $"Deduplicated: {folder} (saved {saved / 1048576.0:0.0} MB)"));
             }
             st.DedupePending.Remove(folder);
@@ -357,7 +370,8 @@ public class LazerToStable(SyncPaths p, SyncState st, LazerSnapshot lz, Trash tr
             if (existing.Contains((md5, ticks / TimeSpan.TicksPerSecond))) continue; // e.g. originally imported from stable
 
             var replay = s.Files.FirstOrDefault(f => f.Filename.EndsWith(".osr", StringComparison.OrdinalIgnoreCase));
-            if (replay == null) continue;
+            if (replay == null || !File.Exists(lz.FilePath(replay.File.Hash))) continue;
+            if (write && rep.Paused) break;
 
             int? mods = LegacyMods(s);
             if (mods == null)

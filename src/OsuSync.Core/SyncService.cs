@@ -44,6 +44,30 @@ public sealed class SyncService : IDisposable
         timer = new Timer(_ => tick(), null, TimeSpan.Zero, Interval);
     }
 
+    /// <summary>The user paused: no pass runs until <see cref="Resume"/>. Not kept over a restart.</summary>
+    public bool Paused { get; private set; }
+    /// <summary>A pass is running (not just a count or other exclusive work).</summary>
+    public bool Syncing => pass != null;
+    CancellationTokenSource? pass;
+
+    static string pausedText => L.T("已暫停同步。按「繼續」會接著同步剩下的；重新啟動 osu-sync 也會自動繼續", "已暂停同步。按“继续”会接着同步剩下的；重新启动 osu-sync 也会自动继续", "Sync is paused. Press Resume to sync the rest; restarting osu-sync also resumes it");
+
+    /// <summary>Stops the running pass after the item at hand.</summary>
+    public void Pause()
+    {
+        if (pass is not { } running) return;
+        Paused = true;
+        running.Cancel();
+        report(L.T("正在暫停：先完成手上這一項", "正在暂停：先完成手上这一项", "Pausing: finishing the current item"));
+    }
+
+    /// <summary>Syncs now, also when paused.</summary>
+    public void Resume()
+    {
+        Paused = false;
+        RequestSync();
+    }
+
     public void RequestSync()
     {
         requested = true;
@@ -94,15 +118,23 @@ public sealed class SyncService : IDisposable
         if (awaitingFirstSync(p, sig, cfg.Sync)) return;
         if (Reviewing is { } items && FirstSync?.PairId != p.PairId) review(p, sig, items);
 
+        if (Paused)
+        {
+            if (!Stopped && Status != pausedText) report(pausedText);
+            return;
+        }
+
         bool settled = sig != lastSynced && DateTime.UtcNow - lastChange >= Debounce;
         if (!(requested || gameClosed || settled)) return;
 
         requested = false;
+        var running = pass = new CancellationTokenSource();
         report(L.T("同步中…", "同步中…", "Syncing…"));
         bool firstRun = !File.Exists(p.StatePath), warned = false;
         DateTime shown = default;
         void progress(string what, int done, int total)
         {
+            if (running.IsCancellationRequested) return; // keep saying it is pausing
             bool large = total >= LargeSync;
             if (large && !warned)
             {
@@ -119,16 +151,17 @@ public sealed class SyncService : IDisposable
         {
             Dictionary<string, bool> choices;
             lock (skinChoices) choices = new(skinChoices);
-            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress, choices, cfg.Sync);
+            var rep = new SyncEngine(p).Run(games.Lazer, games.Stable, progress, choices, cfg.Sync, running.Token);
+            pass = null; // before the status below: the window reads it to pick its button
             lock (skinChoices)
             {
                 foreach (string k in choices.Keys) skinChoices.Remove(k); // saved in the state now
                 SkinConflicts = rep.SkinConflicts.Where(c => !skinChoices.ContainsKey(c.Folder)).ToList();
             }
             Progress = null;
-            if (warned && !rep.Interrupted) Notifier.Show(L.T("大量同步已完成，現在可以開啟 osu 了。", "大量同步已完成，现在可以打开 osu 了。", "The big sync is done, you can open osu now.")); // an interrupted pass has its own notice
+            if (warned && !rep.Interrupted && !rep.Paused) Notifier.Show(L.T("大量同步已完成，現在可以開啟 osu 了。", "大量同步已完成，现在可以打开 osu 了。", "The big sync is done, you can open osu now.")); // an interrupted pass has its own notice
             // Our own writes shouldn't trigger another pass, but an interrupted one must get one even if the game closed before we saw it open.
-            lastSynced = rep.Interrupted ? "" : signature(p);
+            lastSynced = rep.Interrupted || rep.Paused ? "" : signature(p);
             lastSeen = lastSynced;
             // One notification (and one activity line) per new situation, not one per pass while it lasts.
             string notice = string.Join("\n", rep.Notices);
@@ -139,9 +172,13 @@ public sealed class SyncService : IDisposable
             Synced?.Invoke(rep);
             lastError = "";
             Stopped = false;
-            report(status(rep));
+            report(Paused ? pausedText : status(rep));
         }
-        catch (Exception e) { failed(e, sig); }
+        catch (Exception e)
+        {
+            pass = null;
+            failed(e, sig);
+        }
         finally
         {
             // A pass loads a lot (realm, beatmaps); give it back while idling in the tray.
@@ -249,6 +286,7 @@ public sealed class SyncService : IDisposable
     public void ConfirmFirstSync()
     {
         confirmedPair = FirstSync?.PairId;
+        Paused = false; // pressing start is asking for a sync
         Reviewing = null;
         FirstSync = null;
         FirstSyncChanged?.Invoke();

@@ -85,6 +85,7 @@ public class MainWindow : Window
         updateSkins();
         DispatcherTimer.Run(() =>
         {
+            updateSyncButton();
             updateGames(); // the running-game chips double as the reason some things wait, and update live rather than per pass
             updateFirstSync();
             updateSkins();
@@ -153,7 +154,11 @@ public class MainWindow : Window
 
     Control statusTab()
     {
-        syncNow.Click += (_, _) => service.RequestSync();
+        syncNow.Click += (_, _) =>
+        {
+            if (service.Syncing) service.Pause();
+            else service.Resume();
+        };
         stateBadge.Child = stateGlyph;
 
         var text = new StackPanel { Spacing = 3, Margin = new Thickness(14, 0, 0, 0), Children = { status, detail, summary, gamesHint, progress } };
@@ -215,6 +220,13 @@ public class MainWindow : Window
         return new LogLine(at.ToString("MM/dd HH:mm"), tag, text, warn);
     }
 
+    /// <summary>One button: pause while a pass runs, resume while paused, else sync now.</summary>
+    void updateSyncButton()
+    {
+        syncNow.Content = service.Paused ? L.T("繼續", "继续", "Resume") : service.Syncing ? L.T("暫停", "暂停", "Pause") : L.T("立即同步", "立即同步", "Sync now");
+        syncNow.IsEnabled = service.Counting == null && !(service.Paused && service.Syncing); // counting, or finishing the item at hand
+    }
+
     void onStatus(string s) => Dispatcher.UIThread.Post(() => showStatus(s));
 
     /// <summary>The badge says at a glance what the sentence says: done, waiting, working, needs you, or stopped.</summary>
@@ -222,12 +234,13 @@ public class MainWindow : Window
     {
         var (glyph, color, text) =
             service.Stopped ? ("!", Red, s.TrimStart('⚠', ' ')) :
+            service.Paused && !service.Syncing ? ("II", Yellow, s) :
             s.StartsWith('✔') ? ("✓", Green, s.TrimStart('✔', ' ')) :
             s.StartsWith('⏳') ? ("…", Yellow, s.TrimStart('⏳', ' ')) :
             service.FirstSync is { Review: false } || !config.Ready ? ("?", Pink, s) :
             s.StartsWith(L.T("同步中", "同步中", "Syncing")) || s.StartsWith(L.T("正在", "正在", "Counting")) ? ("↻", Pink, s) :
             ("•", Raised, s);
-        syncNow.IsEnabled = glyph != "↻"; // already working
+        updateSyncButton();
         stateGlyph.Text = glyph;
         stateBadge.Background = B(color);
         // A long sentence reads better as a short headline and the rest in small print.
@@ -247,7 +260,7 @@ public class MainWindow : Window
         summary.IsVisible = true;
         var now = DateTime.Now;
         foreach (string e in r.Events) log.Insert(0, logLine(now, e));
-        if (!config.SpaceScanDone && !scanning) spacePanel.IsVisible = true;
+        if (!config.SpaceScanDone && !scanning && !r.Paused) spacePanel.IsVisible = true;
         reloadTrash(); // offered once the first sync is through
         while (log.Count > 300) log.RemoveAt(log.Count - 1);
     });
@@ -359,6 +372,9 @@ public class MainWindow : Window
     readonly TextBlock spaceText = Text();
     readonly StackPanel spaceButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     Border spacePanel = null!;
+    readonly ProgressBar spaceBar = new() { IsVisible = false, Height = 4, MinHeight = 4, Maximum = 1, Foreground = B(Pink), Background = B(Raised) };
+    CancellationTokenSource spaceStop = new();
+    /// <summary>A scan or a freeing is running in the panel.</summary>
     bool scanning;
 
     /// <summary>
@@ -367,7 +383,7 @@ public class MainWindow : Window
     /// </summary>
     Control spaceOffer()
     {
-        spacePanel = Card(new StackPanel { Spacing = 10, Children = { spaceText, spaceButtons } }, Pink);
+        spacePanel = Card(new StackPanel { Spacing = 10, Children = { spaceText, spaceBar, spaceButtons } }, Pink);
         spacePanel.IsVisible = false;
         offerScan();
         return spacePanel;
@@ -376,6 +392,7 @@ public class MainWindow : Window
     void spaceStep(string text, params (string Label, Action Click)[] buttons)
     {
         spaceText.Text = text;
+        spaceBar.IsVisible = false;
         spaceButtons.Children.Clear();
         foreach (var (label, click) in buttons)
         {
@@ -383,6 +400,25 @@ public class MainWindow : Window
             b.Click += (_, _) => click();
             spaceButtons.Children.Add(b);
         }
+    }
+
+    /// <summary>Starts a step with a progress bar, the time left and one button that stops it.</summary>
+    IProgress<Dedupe.Step> spaceWork(string doing, string stop)
+    {
+        scanning = true;
+        var cancel = spaceStop = new CancellationTokenSource();
+        spaceStep(doing, (stop, cancel.Cancel));
+        spaceBar.Value = 0;
+        spaceBar.IsVisible = true;
+        DateTime? began = null; // from the first report: freeing may wait for a sync first
+        return new Progress<Dedupe.Step>(x =>
+        {
+            spaceBar.Value = x.Share;
+            var elapsed = DateTime.UtcNow - (began ??= DateTime.UtcNow);
+            string left = x.Share > 0 && elapsed.TotalSeconds > 2 ? Wizard.duration(elapsed * ((1 - x.Share) / x.Share)) : "";
+            spaceText.Text = doing + L.T($" {x.Done:N0} / {x.Total:N0} 個檔案", $" {x.Done:N0} / {x.Total:N0} 个文件", $" {x.Done:N0} / {x.Total:N0} files") +
+                             (left == "" ? "" : L.T($" · 大約還要 {left}", $" · 大约还要 {left}", $" · about {left} left"));
+        });
     }
 
     void offerScan() => spaceStep(L.T("stable 原有的圖譜和 skin 裡，可能有不少檔案和 lazer 重複。要掃描看看能省多少空間嗎？（約需幾分鐘）", "stable 原有的谱面和 skin 里，可能有不少文件和 lazer 重复。要扫描看看能省多少空间吗？（约需几分钟）", "stable's existing maps and skins may share many files with lazer. Scan to see how much space can be saved? (takes a few minutes)"),
@@ -397,12 +433,10 @@ public class MainWindow : Window
 
     async Task scan()
     {
-        scanning = true;
-        spaceStep(L.T("掃描中…", "扫描中…", "Scanning…"));
-        var progress = new Progress<(int Done, int Total)>(x => spaceText.Text = L.T($"掃描中… {x.Done} / {x.Total} 個檔案", $"扫描中… {x.Done} / {x.Total} 个文件", $"Scanning… {x.Done} / {x.Total} files"));
+        var progress = spaceWork(L.T("掃描中…", "扫描中…", "Scanning…"), L.T("停止", "停止", "Stop"));
         try
         {
-            var found = await Task.Run(() => Dedupe.Scan(config.Paths, progress));
+            var found = await Task.Run(() => Dedupe.Scan(config.Paths, progress, spaceStop.Token));
             if (found.Count == 0)
                 spaceStep(L.T("沒有找到可以釋放的空間：stable 的檔案都沒有和 lazer 重複。", "没有找到可以释放的空间：stable 的文件都没有和 lazer 重复。", "No space to free: none of stable's files duplicate lazer's."), (L.T("關閉", "关闭", "Close"), closeOffer));
             else
@@ -414,23 +448,37 @@ public class MainWindow : Window
                     (L.T("釋放空間", "释放空间", "Free space"), () => _ = free(found)), (L.T("不用了", "不用了", "No thanks"), closeOffer));
             }
         }
+        catch (OperationCanceledException) { offerScan(); }
         catch (Exception e) { spaceStep(L.T($"掃描失敗：{e.Message}", $"扫描失败：{e.Message}", $"Scan failed: {e.Message}"), (L.T("再試一次", "再试一次", "Try again"), () => _ = scan()), (L.T("不用了", "不用了", "No thanks"), closeOffer)); }
         scanning = false;
     }
 
-    async Task free(List<Dedupe.Candidate> found)
+    /// <param name="freed">Freed before a pause.</param>
+    async Task free(IReadOnlyList<Dedupe.Candidate> found, long freed = 0)
     {
-        spaceStep(L.T("釋放中…", "释放中…", "Freeing…"));
-        long saved = 0;
-        bool ran = await Task.Run(() => service.TryRunExclusive(() => saved = Dedupe.Apply(config.Paths, found)));
-        if (!ran)
-            spaceStep(L.T("正在同步，請稍後再按一次。", "正在同步，请稍后再按一次。", "Syncing right now, please try again in a moment."), (L.T("釋放空間", "释放空间", "Free space"), () => _ = free(found)), (L.T("不用了", "不用了", "No thanks"), closeOffer));
-        else
+        var progress = spaceWork(L.T("釋放中…", "释放中…", "Freeing…"), L.T("暫停", "暂停", "Pause"));
+        try
         {
-            config.SpaceScanDone = true;
-            config.Save();
-            spaceStep(L.T($"已釋放 {gb(saved)}。", $"已释放 {gb(saved)}。", $"Freed {gb(saved)}."), (L.T("關閉", "关闭", "Close"), () => spacePanel.IsVisible = false));
+            (long Saved, int Done) r = default;
+            while (!await Task.Run(() => service.TryRunExclusive(() => r = Dedupe.Apply(config.Paths, found, progress, spaceStop.Token))) && !spaceStop.IsCancellationRequested)
+            {
+                spaceText.Text = L.T("等同步完成後開始釋放…", "等同步完成后开始释放…", "Starts once the running sync is done…");
+                await Task.Delay(300);
+            }
+            freed += r.Saved;
+            var rest = found.Skip(r.Done).ToList();
+            if (rest.Count > 0)
+                spaceStep(L.T($"已暫停。已釋放 {gb(freed)}，剩下 {rest.Count:N0} 個檔案還可以釋放 {gb(rest.Sum(c => c.Size))}。", $"已暂停。已释放 {gb(freed)}，剩下 {rest.Count:N0} 个文件还可以释放 {gb(rest.Sum(c => c.Size))}。", $"Paused. Freed {gb(freed)}; the {rest.Count:N0} files left can free {gb(rest.Sum(c => c.Size))} more."),
+                    (L.T("繼續", "继续", "Resume"), () => _ = free(rest, freed)), (L.T("到這裡就好", "到这里就好", "Stop here"), closeOffer));
+            else
+            {
+                config.SpaceScanDone = true;
+                config.Save();
+                spaceStep(L.T($"已釋放 {gb(freed)}。", $"已释放 {gb(freed)}。", $"Freed {gb(freed)}."), (L.T("關閉", "关闭", "Close"), () => spacePanel.IsVisible = false));
+            }
         }
+        catch (Exception e) { spaceStep(L.T($"釋放失敗：{e.Message}", $"释放失败：{e.Message}", $"Freeing failed: {e.Message}"), (L.T("再試一次", "再试一次", "Try again"), () => _ = free(found, freed)), (L.T("不用了", "不用了", "No thanks"), closeOffer)); }
+        scanning = false;
     }
 
     // ---- settings ----
